@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import {
+    Aspects,
     Aws,
     CfnCondition,
     CfnMapping, CfnOutput,
@@ -22,6 +23,7 @@ import {
     Vpc
 } from "aws-cdk-lib/aws-ec2";
 import {EKSInfra} from "./eks-infra";
+import {CiTierAspect} from "./ci-tier-aspect";
 import {
     addParameterLabel,
     generateExportString,
@@ -88,6 +90,15 @@ export class SolutionsInfrastructureEKSStack extends Stack {
             default: 'dev',
         });
         additionalParameters.push(stageParameter.logicalId)
+
+        const deployedByCiParameter = new CfnParameter(this, 'DeployedByCi', {
+            type: 'String',
+            description: 'Set to true only when the continuous integration fleet deploys this stack. It tags the IAM roles the stack creates with ci-tier, so the fleet\'s organization policies can tell pod roles from service roles.',
+            default: 'false',
+            allowedValues: ['true', 'false'],
+        });
+        additionalParameters.push(deployedByCiParameter.logicalId)
+        Aspects.of(this).add(new CiTierAspect(deployedByCiParameter));
 
         const stackMarker = `${stageParameter.valueAsString}-${Aws.REGION}`;
 

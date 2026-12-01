@@ -136,6 +136,14 @@ exports[`Solutions stack Migration stack with import VPC matches snapshot 1`] = 
         "true",
       ],
     },
+    "DeployedByCiCondition": {
+      "Fn::Equals": [
+        {
+          "Ref": "DeployedByCi",
+        },
+        "true",
+      ],
+    },
   },
   "Description": "(SO0290) - Migration Assistant for Amazon OpenSearch Service - EKS VPC Import Template v2.0.0",
   "Mappings": {
@@ -176,6 +184,7 @@ exports[`Solutions stack Migration stack with import VPC matches snapshot 1`] = 
           },
           "Parameters": [
             "Stage",
+            "DeployedByCi",
           ],
         },
       ],
@@ -397,6 +406,15 @@ exports[`Solutions stack Migration stack with import VPC matches snapshot 1`] = 
       ],
       "Default": "false",
       "Description": "Create an STS interface VPC endpoint (required for pod identity on isolated subnets).",
+      "Type": "String",
+    },
+    "DeployedByCi": {
+      "AllowedValues": [
+        "true",
+        "false",
+      ],
+      "Default": "false",
+      "Description": "Set to true only when the continuous integration fleet deploys this stack. It tags the IAM roles the stack creates with ci-tier, so the fleet's organization policies can tell pod roles from service roles.",
       "Type": "String",
     },
     "S3EndpointRouteTableIds": {
@@ -1050,6 +1068,20 @@ exports[`Solutions stack Migration stack with import VPC matches snapshot 1`] = 
             ],
           },
         ],
+        "Tags": {
+          "Fn::If": [
+            "DeployedByCiCondition",
+            [
+              {
+                "Key": "ci-tier",
+                "Value": "service",
+              },
+            ],
+            {
+              "Ref": "AWS::NoValue",
+            },
+          ],
+        },
       },
       "Type": "AWS::IAM::Role",
     },
@@ -1136,6 +1168,20 @@ exports[`Solutions stack Migration stack with import VPC matches snapshot 1`] = 
             ],
           },
         ],
+        "Tags": {
+          "Fn::If": [
+            "DeployedByCiCondition",
+            [
+              {
+                "Key": "ci-tier",
+                "Value": "service",
+              },
+            ],
+            {
+              "Ref": "AWS::NoValue",
+            },
+          ],
+        },
       },
       "Type": "AWS::IAM::Role",
     },
@@ -1186,13 +1232,24 @@ exports[`Solutions stack Migration stack with import VPC matches snapshot 1`] = 
                 "ecr:GetDownloadUrlForLayer",
                 "ecr:DescribeRepositories",
                 "ecr:BatchCheckLayerAvailability",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": [
                 "ecr:CompleteLayerUpload",
                 "ecr:InitiateLayerUpload",
                 "ecr:PutImage",
                 "ecr:UploadLayerPart",
               ],
               "Effect": "Allow",
-              "Resource": "*",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "EKSInfraMigrationsECRRepositoryEAD8241B",
+                  "Arn",
+                ],
+              },
             },
             {
               "Action": [
@@ -1266,6 +1323,11 @@ exports[`Solutions stack Migration stack with import VPC matches snapshot 1`] = 
             },
             {
               "Action": "iam:PassRole",
+              "Condition": {
+                "StringEquals": {
+                  "iam:PassedToService": "es.amazonaws.com",
+                },
+              },
               "Effect": "Allow",
               "Resource": {
                 "Fn::Join": [
@@ -1385,20 +1447,6 @@ exports[`Solutions stack Migration stack with import VPC matches snapshot 1`] = 
           "Version": "2012-10-17",
         },
         "Description": "Migrations IAM role assumed by pods via EKS Pod Identity",
-        "ManagedPolicyArns": [
-          {
-            "Fn::Join": [
-              "",
-              [
-                "arn:",
-                {
-                  "Ref": "AWS::Partition",
-                },
-                ":iam::aws:policy/AmazonEC2ContainerRegistryFullAccess",
-              ],
-            ],
-          },
-        ],
         "RoleName": {
           "Fn::Join": [
             "",
@@ -1413,6 +1461,20 @@ exports[`Solutions stack Migration stack with import VPC matches snapshot 1`] = 
               },
               "-migrations-role",
             ],
+          ],
+        },
+        "Tags": {
+          "Fn::If": [
+            "DeployedByCiCondition",
+            [
+              {
+                "Key": "ci-tier",
+                "Value": "runtime",
+              },
+            ],
+            {
+              "Ref": "AWS::NoValue",
+            },
           ],
         },
       },
@@ -1545,6 +1607,20 @@ exports[`Solutions stack Migration stack with import VPC matches snapshot 1`] = 
             ],
           ],
         },
+        "Tags": {
+          "Fn::If": [
+            "DeployedByCiCondition",
+            [
+              {
+                "Key": "ci-tier",
+                "Value": "service",
+              },
+            ],
+            {
+              "Ref": "AWS::NoValue",
+            },
+          ],
+        },
       },
       "Type": "AWS::IAM::Role",
     },
@@ -1654,6 +1730,14 @@ exports[`Solutions stack Migration stack with new VPC matches snapshot 1`] = `
 {
   "AWSTemplateFormatVersion": "2010-09-09",
   "Conditions": {
+    "DeployedByCiCondition": {
+      "Fn::Equals": [
+        {
+          "Ref": "DeployedByCi",
+        },
+        "true",
+      ],
+    },
     "UseThirdAvailabilityZone": {
       "Fn::Equals": [
         {
@@ -1684,6 +1768,7 @@ exports[`Solutions stack Migration stack with new VPC matches snapshot 1`] = `
           },
           "Parameters": [
             "Stage",
+            "DeployedByCi",
             "AvailabilityZoneCount",
           ],
         },
@@ -1814,6 +1899,15 @@ exports[`Solutions stack Migration stack with new VPC matches snapshot 1`] = `
       "Default": "/cdk-bootstrap/hnb659fds/version",
       "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]",
       "Type": "AWS::SSM::Parameter::Value<String>",
+    },
+    "DeployedByCi": {
+      "AllowedValues": [
+        "true",
+        "false",
+      ],
+      "Default": "false",
+      "Description": "Set to true only when the continuous integration fleet deploys this stack. It tags the IAM roles the stack creates with ci-tier, so the fleet's organization policies can tell pod roles from service roles.",
+      "Type": "String",
     },
     "Stage": {
       "Default": "dev",
@@ -2349,6 +2443,20 @@ exports[`Solutions stack Migration stack with new VPC matches snapshot 1`] = `
             ],
           },
         ],
+        "Tags": {
+          "Fn::If": [
+            "DeployedByCiCondition",
+            [
+              {
+                "Key": "ci-tier",
+                "Value": "service",
+              },
+            ],
+            {
+              "Ref": "AWS::NoValue",
+            },
+          ],
+        },
       },
       "Type": "AWS::IAM::Role",
     },
@@ -2435,6 +2543,20 @@ exports[`Solutions stack Migration stack with new VPC matches snapshot 1`] = `
             ],
           },
         ],
+        "Tags": {
+          "Fn::If": [
+            "DeployedByCiCondition",
+            [
+              {
+                "Key": "ci-tier",
+                "Value": "service",
+              },
+            ],
+            {
+              "Ref": "AWS::NoValue",
+            },
+          ],
+        },
       },
       "Type": "AWS::IAM::Role",
     },
@@ -2485,13 +2607,24 @@ exports[`Solutions stack Migration stack with new VPC matches snapshot 1`] = `
                 "ecr:GetDownloadUrlForLayer",
                 "ecr:DescribeRepositories",
                 "ecr:BatchCheckLayerAvailability",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": [
                 "ecr:CompleteLayerUpload",
                 "ecr:InitiateLayerUpload",
                 "ecr:PutImage",
                 "ecr:UploadLayerPart",
               ],
               "Effect": "Allow",
-              "Resource": "*",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "EKSInfraMigrationsECRRepositoryEAD8241B",
+                  "Arn",
+                ],
+              },
             },
             {
               "Action": [
@@ -2565,6 +2698,11 @@ exports[`Solutions stack Migration stack with new VPC matches snapshot 1`] = `
             },
             {
               "Action": "iam:PassRole",
+              "Condition": {
+                "StringEquals": {
+                  "iam:PassedToService": "es.amazonaws.com",
+                },
+              },
               "Effect": "Allow",
               "Resource": {
                 "Fn::Join": [
@@ -2684,20 +2822,6 @@ exports[`Solutions stack Migration stack with new VPC matches snapshot 1`] = `
           "Version": "2012-10-17",
         },
         "Description": "Migrations IAM role assumed by pods via EKS Pod Identity",
-        "ManagedPolicyArns": [
-          {
-            "Fn::Join": [
-              "",
-              [
-                "arn:",
-                {
-                  "Ref": "AWS::Partition",
-                },
-                ":iam::aws:policy/AmazonEC2ContainerRegistryFullAccess",
-              ],
-            ],
-          },
-        ],
         "RoleName": {
           "Fn::Join": [
             "",
@@ -2712,6 +2836,20 @@ exports[`Solutions stack Migration stack with new VPC matches snapshot 1`] = `
               },
               "-migrations-role",
             ],
+          ],
+        },
+        "Tags": {
+          "Fn::If": [
+            "DeployedByCiCondition",
+            [
+              {
+                "Key": "ci-tier",
+                "Value": "runtime",
+              },
+            ],
+            {
+              "Ref": "AWS::NoValue",
+            },
           ],
         },
       },
@@ -2848,6 +2986,20 @@ exports[`Solutions stack Migration stack with new VPC matches snapshot 1`] = `
               },
               "-snapshot-role",
             ],
+          ],
+        },
+        "Tags": {
+          "Fn::If": [
+            "DeployedByCiCondition",
+            [
+              {
+                "Key": "ci-tier",
+                "Value": "service",
+              },
+            ],
+            {
+              "Ref": "AWS::NoValue",
+            },
           ],
         },
       },

@@ -280,3 +280,97 @@ describe('Solutions stack', () => {
         }
     }
 });
+
+interface Statement {
+    Action: string | string[];
+    Resource?: unknown;
+    Condition?: unknown;
+}
+
+interface TemplateResource {
+    Type: string;
+    Properties: Record<string, unknown>;
+}
+
+interface TemplateJson {
+    Resources: Record<string, TemplateResource>;
+    Parameters: Record<string, unknown>;
+    Conditions: Record<string, unknown>;
+}
+
+describe('pod role permissions and CI tagging', () => {
+    const build = (): TemplateJson => {
+        const stack = new SolutionsInfrastructureEKSStack(new App(), 'TestMigrationAssistantStack', {
+            solutionId: 'SO0000',
+            solutionName: 'test-solution',
+            solutionVersion: '0.0.1',
+            codeBucket: 'test-bucket',
+            createVPC: true,
+            env: { region: 'us-west-1' }
+        });
+        return Template.fromStack(stack).toJSON() as TemplateJson;
+    };
+    const resources = (template: TemplateJson, type: string): [string, TemplateResource][] =>
+        Object.entries(template.Resources).filter(([, r]) => r.Type === type);
+    const isPodRole = (role: TemplateResource): boolean =>
+        JSON.stringify(role.Properties.AssumeRolePolicyDocument).includes('pods.eks.amazonaws.com');
+    const podRoleId = (template: TemplateJson): string => {
+        const found = resources(template, 'AWS::IAM::Role').find(([, r]) => isPodRole(r));
+        if (found === undefined) {
+            throw new Error('No pod role in the template');
+        }
+        return found[0];
+    };
+    const statementsFor = (template: TemplateJson, roleId: string): Statement[] =>
+        resources(template, 'AWS::IAM::Policy')
+            .filter(([, p]) => JSON.stringify(p.Properties.Roles).includes(roleId))
+            .flatMap(([, p]) => (p.Properties.PolicyDocument as { Statement: Statement[] }).Statement);
+    const statementWith = (statements: Statement[], action: string): Statement => {
+        const found = statements.find((s) => [s.Action].flat().includes(action));
+        if (found === undefined) {
+            throw new Error(`No statement allows ${action}`);
+        }
+        return found;
+    };
+
+    test('the pod role no longer carries the ECR full-access managed policy', () => {
+        const template = build();
+        const role = template.Resources[podRoleId(template)];
+        expect(JSON.stringify(role.Properties.ManagedPolicyArns ?? [])).not.toContain('AmazonEC2ContainerRegistryFullAccess');
+    });
+
+    test('image pushes are limited to the stack repository, and reads stay open', () => {
+        const template = build();
+        const statements = statementsFor(template, podRoleId(template));
+        const push = statementWith(statements, 'ecr:PutImage');
+        expect(push.Action).toEqual(expect.arrayContaining(['ecr:CompleteLayerUpload', 'ecr:InitiateLayerUpload', 'ecr:UploadLayerPart']));
+        expect(JSON.stringify(push.Resource)).toContain('MigrationsECRRepository');
+        expect(push.Resource).not.toBe('*');
+        const read = statementWith(statements, 'ecr:GetAuthorizationToken');
+        expect(read.Resource).toBe('*');
+        expect(read.Action).not.toContain('ecr:PutImage');
+    });
+
+    test('the pod role can pass roles only to OpenSearch Service', () => {
+        const template = build();
+        const passRoles = statementsFor(template, podRoleId(template)).filter((s) => [s.Action].flat().includes('iam:PassRole'));
+        const wildcard = passRoles.filter((s) => JSON.stringify(s.Resource).includes('role/*'));
+        expect(wildcard).toHaveLength(1);
+        expect(wildcard[0].Condition).toEqual({ StringEquals: { 'iam:PassedToService': 'es.amazonaws.com' } });
+        expect(passRoles.some((s) => JSON.stringify(s.Resource).includes('SnapshotRole'))).toBe(true);
+    });
+
+    test('roles are tagged ci-tier only when DeployedByCi is true, pod roles as runtime and the rest as service', () => {
+        const template = build();
+        expect(template.Parameters.DeployedByCi).toMatchObject({ Default: 'false', AllowedValues: ['true', 'false'] });
+        expect(template.Conditions.DeployedByCiCondition).toEqual({ 'Fn::Equals': [{ Ref: 'DeployedByCi' }, 'true'] });
+        const roles = resources(template, 'AWS::IAM::Role');
+        expect(roles.length).toBeGreaterThan(0);
+        for (const [, role] of roles) {
+            const tags = (role.Properties.Tags as Record<string, unknown[]>)['Fn::If'];
+            expect(tags[0]).toBe('DeployedByCiCondition');
+            expect(tags[2]).toEqual({ Ref: 'AWS::NoValue' });
+            expect(tags[1]).toEqual([{ Key: 'ci-tier', Value: isPodRole(role) ? 'runtime' : 'service' }]);
+        }
+    });
+});

@@ -4,7 +4,7 @@ import * as eks from 'aws-cdk-lib/aws-eks-v2';
 import {IVpc, Subnet} from 'aws-cdk-lib/aws-ec2';
 import {
     Effect,
-    ManagedPolicy, Policy,
+    Policy,
     PolicyStatement,
     Role,
     ServicePrincipal,
@@ -267,9 +267,6 @@ export class EKSInfra extends Construct {
             roleName: `${clusterName}-migrations-role`,
             description: 'Migrations IAM role assumed by pods via EKS Pod Identity',
             assumedBy: new ServicePrincipal('pods.eks.amazonaws.com'),
-            managedPolicies: [
-                ManagedPolicy.fromAwsManagedPolicyName('AmazonEC2ContainerRegistryFullAccess'),
-            ],
         });
         podIdentityRole.assumeRolePolicy?.addStatements(
             new PolicyStatement({
@@ -291,12 +288,18 @@ export class EKSInfra extends Construct {
                     'ecr:GetDownloadUrlForLayer',
                     'ecr:DescribeRepositories',
                     'ecr:BatchCheckLayerAvailability',
+                ],
+                resources: ['*'],
+            }),
+            new PolicyStatement({
+                effect: Effect.ALLOW,
+                actions: [
                     'ecr:CompleteLayerUpload',
                     'ecr:InitiateLayerUpload',
                     'ecr:PutImage',
                     'ecr:UploadLayerPart',
                 ],
-                resources: ['*'],
+                resources: [this.ecrRepo.repositoryArn],
             }),
             new PolicyStatement({
                 effect: Effect.ALLOW,
@@ -372,7 +375,8 @@ export class EKSInfra extends Construct {
             new PolicyStatement({
                 effect: Effect.ALLOW,
                 actions: ['iam:PassRole'],
-                resources: [`arn:${Aws.PARTITION}:iam::${Stack.of(this).account}:role/*`]
+                resources: [`arn:${Aws.PARTITION}:iam::${Stack.of(this).account}:role/*`],
+                conditions: { StringEquals: { 'iam:PassedToService': 'es.amazonaws.com' } },
             }),
             // CloudWatch dashboard management for Helm post-install/pre-delete hooks
             // Note: dashboard resource type has no condition keys in IAM; scoped by ARN prefix MA-*
