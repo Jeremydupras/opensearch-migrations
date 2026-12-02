@@ -60,12 +60,12 @@ jobs:
             tok=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
               "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -r .value)
             echo "::add-mask::$tok"
-            echo "$body" | jq --arg t "$tok" '. + {token:$t}' |
+            CODE=$(echo "$body" | jq --arg t "$tok" '. + {token:$t}' |
               curl -sS -o api.json -w '%{http_code}' -X POST "${LEASE_API%/}/$method" \
                 --aws-sigv4 "aws:amz:us-east-1:execute-api" \
                 --user "$(aws configure get aws_access_key_id --profile api):$(aws configure get aws_secret_access_key --profile api)" \
                 -H "x-amz-security-token: $(aws configure get aws_session_token --profile api)" \
-                -H "content-type: application/json" -d @-
+                -H "content-type: application/json" -d @-)
           }
 
           expect() {
@@ -85,14 +85,14 @@ jobs:
           assume ci "$RUNTIME_ROLE" "runtime-${GITHUB_RUN_ID}"
 
           echo "== the API as the runtime role: allowed methods"
-          CODE=$(api get-manifest "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l}')"); expect 200 "$CODE" "get-manifest"
+          api get-manifest "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l}')"; expect 200 "$CODE" "get-manifest"
           VPC=$(jq -r .manifest.vpcId api.json)
           echo "manifest vpc: $VPC"
 
           echo "== the API as the runtime role: refused methods"
-          CODE=$(api request-lease '{"profile":"smoke-test"}'); expect 403 "$CODE" "request-lease as runtime"
-          CODE=$(api put-manifest "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, manifest:{x:1}}')"); expect 403 "$CODE" "put-manifest as runtime"
-          CODE=$(api release "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l}')"); expect 403 "$CODE" "release as runtime"
+          api request-lease '{"profile":"smoke-test"}'; expect 403 "$CODE" "request-lease as runtime"
+          api put-manifest "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, manifest:{x:1}}')"; expect 403 "$CODE" "put-manifest as runtime"
+          api release "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l}')"; expect 403 "$CODE" "release as runtime"
 
           echo "== the runtime role in the account"
           aws sts get-caller-identity --profile ci --query Arn --output text
@@ -103,5 +103,5 @@ jobs:
           denied "cloudformation:CreateStack" aws cloudformation create-stack --profile ci --stack-name smoke-denied --template-body '{"Resources":{"B":{"Type":"AWS::SNS::Topic"}}}'
           denied "ec2:CreateVpc" aws ec2 create-vpc --profile ci --cidr-block 10.88.0.0/16
 
-          CODE=$(api report "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, test:"smoke", phase:"runtime", result:"success"}')"); expect 200 "$CODE" "report"
+          api report "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, test:"smoke", phase:"runtime", result:"success"}')"; expect 200 "$CODE" "report"
           [ "$FAILED" = 0 ]

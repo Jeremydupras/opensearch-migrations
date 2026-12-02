@@ -60,12 +60,12 @@ jobs:
             tok=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
               "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -r .value)
             echo "::add-mask::$tok"
-            echo "$body" | jq --arg t "$tok" '. + {token:$t}' |
+            CODE=$(echo "$body" | jq --arg t "$tok" '. + {token:$t}' |
               curl -sS -o api.json -w '%{http_code}' -X POST "${LEASE_API%/}/$method" \
                 --aws-sigv4 "aws:amz:us-east-1:execute-api" \
                 --user "$(aws configure get aws_access_key_id --profile api):$(aws configure get aws_secret_access_key --profile api)" \
                 -H "x-amz-security-token: $(aws configure get aws_session_token --profile api)" \
-                -H "content-type: application/json" -d @-
+                -H "content-type: application/json" -d @-)
           }
 
           expect() {
@@ -85,9 +85,9 @@ jobs:
           assume ci "$CLEANUP_ROLE" "cleanup-${GITHUB_RUN_ID}"
 
           echo "== the trusted role called from the cleanup workflow"
-          CODE=$(api release "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l}')"); expect 403 "$CODE" "release from the cleanup workflow"
-          CODE=$(api request-lease '{"profile":"smoke-test"}'); expect 403 "$CODE" "request-lease from the cleanup workflow"
-          CODE=$(api report "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, test:"smoke", phase:"cleanup", result:"success"}')" sts.amazonaws.com); expect 401 "$CODE" "report with the wrong token audience"
+          api release "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l}')"; expect 403 "$CODE" "release from the cleanup workflow"
+          api request-lease '{"profile":"smoke-test"}'; expect 403 "$CODE" "request-lease from the cleanup workflow"
+          api report "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, test:"smoke", phase:"cleanup", result:"success"}')" sts.amazonaws.com; expect 401 "$CODE" "report with the wrong token audience"
 
           echo "== the cleanup role in the account"
           STACK="osm-smoke-${GITHUB_RUN_ID}"
@@ -100,5 +100,5 @@ jobs:
           done
           denied "ec2:CreateVpc" aws ec2 create-vpc --profile ci --cidr-block 10.89.0.0/16
 
-          CODE=$(api report "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, test:"smoke", phase:"cleanup", result:"success"}')"); expect 200 "$CODE" "report"
+          api report "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, test:"smoke", phase:"cleanup", result:"success"}')"; expect 200 "$CODE" "report"
           [ "$FAILED" = 0 ]

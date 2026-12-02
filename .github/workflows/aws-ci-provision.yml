@@ -60,12 +60,12 @@ jobs:
             tok=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
               "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -r .value)
             echo "::add-mask::$tok"
-            echo "$body" | jq --arg t "$tok" '. + {token:$t}' |
+            CODE=$(echo "$body" | jq --arg t "$tok" '. + {token:$t}' |
               curl -sS -o api.json -w '%{http_code}' -X POST "${LEASE_API%/}/$method" \
                 --aws-sigv4 "aws:amz:us-east-1:execute-api" \
                 --user "$(aws configure get aws_access_key_id --profile api):$(aws configure get aws_secret_access_key --profile api)" \
                 -H "x-amz-security-token: $(aws configure get aws_session_token --profile api)" \
-                -H "content-type: application/json" -d @-
+                -H "content-type: application/json" -d @-)
           }
 
           expect() {
@@ -100,6 +100,6 @@ jobs:
           aws cloudformation deploy --profile ci --stack-name "$STACK" --template-file stack.yml --no-fail-on-empty-changeset
           VPC=$(aws cloudformation describe-stacks --profile ci --stack-name "$STACK" --query 'Stacks[0].Outputs[0].OutputValue' --output text)
           echo "stack $STACK vpc $VPC"
-          CODE=$(api put-manifest "$(jq -n --arg l "$LEASE_ID" --arg s "$STACK" --arg v "$VPC" '{leaseId:$l, manifest:{stack:$s, vpcId:$v}}')")
+          api put-manifest "$(jq -n --arg l "$LEASE_ID" --arg s "$STACK" --arg v "$VPC" '{leaseId:$l, manifest:{stack:$s, vpcId:$v}}')"
           expect 200 "$CODE" "put-manifest"
           [ "$FAILED" = 0 ]
