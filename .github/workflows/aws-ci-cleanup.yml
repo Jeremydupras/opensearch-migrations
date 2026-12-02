@@ -92,7 +92,7 @@ jobs:
           echo "== the cleanup role in the account"
           STACK="osm-smoke-${GITHUB_RUN_ID}"
           aws cloudformation delete-stack --profile ci --stack-name "$STACK"
-          for _ in $(seq 1 30); do
+          for _ in $(seq 1 36); do
             if aws cloudformation list-stacks --profile ci --stack-status-filter DELETE_COMPLETE --query "StackSummaries[?StackName=='$STACK'].StackName" --output text | grep -q "$STACK"; then
               echo "stack deleted"; break
             fi
