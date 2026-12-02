@@ -19,8 +19,42 @@ jobs:
     with:
       profile: smoke-test
 
-  release:
+  provision:
     needs: lease
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/aws-ci-provision.yml
+    secrets: inherit
+    with:
+      lease_id: ${{ needs.lease.outputs.lease_id }}
+      environment: ${{ needs.lease.outputs.environment }}
+      provision_role: ${{ needs.lease.outputs.provision_role }}
+
+  runtime:
+    needs: [lease, provision]
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/aws-ci-runtime.yml
+    secrets: inherit
+    with:
+      lease_id: ${{ needs.lease.outputs.lease_id }}
+      environment: ${{ needs.lease.outputs.environment }}
+      runtime_role: ${{ needs.lease.outputs.runtime_role }}
+
+  cleanup:
+    needs: [lease, provision, runtime]
+    if: ${{ !cancelled() && needs.lease.result == 'success' }}
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/aws-ci-cleanup.yml
+    secrets: inherit
+    with:
+      lease_id: ${{ needs.lease.outputs.lease_id }}
+      environment: ${{ needs.lease.outputs.environment }}
+      cleanup_role: ${{ needs.lease.outputs.cleanup_role }}
+
+  release:
+    needs: [lease, cleanup]
     if: ${{ !cancelled() && needs.lease.result == 'success' }}
     permissions:
       id-token: write

@@ -1,0 +1,101 @@
+name: AWS CI provision
+
+on:
+  workflow_call:
+    inputs:
+      lease_id:
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      provision_role:
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  provision:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+    steps:
+      - name: Deploy a small stack as the provisioning role, and record it in the manifest
+        env:
+          LEASE_API: ${{ secrets.FLEET_API_URL }}
+          API_ROLE: ${{ secrets.FLEET_API_TRUSTED_ROLE_ARN }}
+          PROVISION_ROLE: ${{ inputs.provision_role }}
+          LEASE_ID: ${{ inputs.lease_id }}
+        run: |
+          set -euo pipefail
+
+          assume() {
+            local profile="$1" role="$2" session="$3"
+            local tok creds
+            tok=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+            echo "::add-mask::$tok"
+            creds=$(aws sts assume-role-with-web-identity --no-sign-request --region us-east-1 \
+              --role-arn "$role" --role-session-name "$session" --web-identity-token "$tok" \
+              --query Credentials --output json)
+            for field in AccessKeyId SecretAccessKey SessionToken; do
+              echo "::add-mask::$(echo "$creds" | jq -r ".$field")"
+            done
+            aws configure set aws_access_key_id "$(echo "$creds" | jq -r .AccessKeyId)" --profile "$profile"
+            aws configure set aws_secret_access_key "$(echo "$creds" | jq -r .SecretAccessKey)" --profile "$profile"
+            aws configure set aws_session_token "$(echo "$creds" | jq -r .SessionToken)" --profile "$profile"
+            aws configure set region us-east-1 --profile "$profile"
+          }
+
+          api() {
+            local method="$1" body="$2" audience="${3:-osm-ci-fleet}"
+            local tok
+            tok=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -r .value)
+            echo "::add-mask::$tok"
+            echo "$body" | jq --arg t "$tok" '. + {token:$t}' |
+              curl -sS -o api.json -w '%{http_code}' -X POST "${LEASE_API%/}/$method" \
+                --aws-sigv4 "aws:amz:us-east-1:execute-api" \
+                --user "$(aws configure get aws_access_key_id --profile api):$(aws configure get aws_secret_access_key --profile api)" \
+                -H "x-amz-security-token: $(aws configure get aws_session_token --profile api)" \
+                -H "content-type: application/json" -d @-
+          }
+
+          expect() {
+            local want="$1" got="$2" label="$3"
+            if [ "$got" = "$want" ]; then echo "ok: $label -> $got"; else echo "::error::$label returned $got, wanted $want"; cat api.json; echo; FAILED=1; fi
+          }
+
+          denied() {
+            local label="$1"; shift
+            if out=$("$@" 2>&1); then echo "::error::$label was allowed"; FAILED=1; else
+              if echo "$out" | grep -qi "AccessDenied\|not authorized\|UnauthorizedOperation\|explicit deny"; then echo "ok: $label denied"; else echo "::error::$label failed for another reason: $out"; FAILED=1; fi
+            fi
+          }
+
+          FAILED=0
+          assume api "$API_ROLE" "provision-api-${GITHUB_RUN_ID}"
+          assume ci "$PROVISION_ROLE" "provision-${GITHUB_RUN_ID}"
+          aws sts get-caller-identity --profile ci --query Arn --output text
+          cat > stack.yml <<'TEMPLATE'
+          Resources:
+            Vpc:
+              Type: AWS::EC2::VPC
+              Properties:
+                CidrBlock: 10.77.0.0/16
+                Tags:
+                  - { Key: Name, Value: osm-smoke-test }
+          Outputs:
+            VpcId:
+              Value: !Ref Vpc
+          TEMPLATE
+          STACK="osm-smoke-${GITHUB_RUN_ID}"
+          aws cloudformation deploy --profile ci --stack-name "$STACK" --template-file stack.yml --no-fail-on-empty-changeset
+          VPC=$(aws cloudformation describe-stacks --profile ci --stack-name "$STACK" --query 'Stacks[0].Outputs[0].OutputValue' --output text)
+          echo "stack $STACK vpc $VPC"
+          CODE=$(api put-manifest "$(jq -n --arg l "$LEASE_ID" --arg s "$STACK" --arg v "$VPC" '{leaseId:$l, manifest:{stack:$s, vpcId:$v}}')")
+          expect 200 "$CODE" "put-manifest"
+          [ "$FAILED" = 0 ]

@@ -1,0 +1,103 @@
+name: AWS CI runtime
+
+on:
+  workflow_call:
+    inputs:
+      lease_id:
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      runtime_role:
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+    steps:
+      - name: Run as the runtime role, check what it cannot do, and report
+        env:
+          LEASE_API: ${{ secrets.FLEET_API_URL }}
+          API_ROLE: ${{ secrets.FLEET_API_RUNTIME_ROLE_ARN }}
+          RUNTIME_ROLE: ${{ inputs.runtime_role }}
+          LEASE_ID: ${{ inputs.lease_id }}
+        run: |
+          set -euo pipefail
+
+          assume() {
+            local profile="$1" role="$2" session="$3"
+            local tok creds
+            tok=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+            echo "::add-mask::$tok"
+            creds=$(aws sts assume-role-with-web-identity --no-sign-request --region us-east-1 \
+              --role-arn "$role" --role-session-name "$session" --web-identity-token "$tok" \
+              --query Credentials --output json)
+            for field in AccessKeyId SecretAccessKey SessionToken; do
+              echo "::add-mask::$(echo "$creds" | jq -r ".$field")"
+            done
+            aws configure set aws_access_key_id "$(echo "$creds" | jq -r .AccessKeyId)" --profile "$profile"
+            aws configure set aws_secret_access_key "$(echo "$creds" | jq -r .SecretAccessKey)" --profile "$profile"
+            aws configure set aws_session_token "$(echo "$creds" | jq -r .SessionToken)" --profile "$profile"
+            aws configure set region us-east-1 --profile "$profile"
+          }
+
+          api() {
+            local method="$1" body="$2" audience="${3:-osm-ci-fleet}"
+            local tok
+            tok=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -r .value)
+            echo "::add-mask::$tok"
+            echo "$body" | jq --arg t "$tok" '. + {token:$t}' |
+              curl -sS -o api.json -w '%{http_code}' -X POST "${LEASE_API%/}/$method" \
+                --aws-sigv4 "aws:amz:us-east-1:execute-api" \
+                --user "$(aws configure get aws_access_key_id --profile api):$(aws configure get aws_secret_access_key --profile api)" \
+                -H "x-amz-security-token: $(aws configure get aws_session_token --profile api)" \
+                -H "content-type: application/json" -d @-
+          }
+
+          expect() {
+            local want="$1" got="$2" label="$3"
+            if [ "$got" = "$want" ]; then echo "ok: $label -> $got"; else echo "::error::$label returned $got, wanted $want"; cat api.json; echo; FAILED=1; fi
+          }
+
+          denied() {
+            local label="$1"; shift
+            if out=$("$@" 2>&1); then echo "::error::$label was allowed"; FAILED=1; else
+              if echo "$out" | grep -qi "AccessDenied\|not authorized\|UnauthorizedOperation\|explicit deny"; then echo "ok: $label denied"; else echo "::error::$label failed for another reason: $out"; FAILED=1; fi
+            fi
+          }
+
+          FAILED=0
+          assume api "$API_ROLE" "runtime-api-${GITHUB_RUN_ID}"
+          assume ci "$RUNTIME_ROLE" "runtime-${GITHUB_RUN_ID}"
+
+          echo "== the API as the runtime role: allowed methods"
+          CODE=$(api get-manifest "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l}')"); expect 200 "$CODE" "get-manifest"
+          VPC=$(jq -r .manifest.vpcId api.json)
+          echo "manifest vpc: $VPC"
+
+          echo "== the API as the runtime role: refused methods"
+          CODE=$(api request-lease '{"profile":"smoke-test"}'); expect 403 "$CODE" "request-lease as runtime"
+          CODE=$(api put-manifest "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, manifest:{x:1}}')"); expect 403 "$CODE" "put-manifest as runtime"
+          CODE=$(api release "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l}')"); expect 403 "$CODE" "release as runtime"
+
+          echo "== the runtime role in the account"
+          aws sts get-caller-identity --profile ci --query Arn --output text
+          aws ec2 describe-vpcs --profile ci --vpc-ids "$VPC" --query 'Vpcs[0].VpcId' --output text
+          denied "iam:ListRoles" aws iam list-roles --profile ci
+          denied "iam:CreateRole" aws iam create-role --profile ci --role-name smoke-test-role --assume-role-policy-document '{"Version":"2012-10-17","Statement":[]}'
+          denied "sts:AssumeRole" aws sts assume-role --profile ci --role-arn "$RUNTIME_ROLE" --role-session-name x
+          denied "cloudformation:CreateStack" aws cloudformation create-stack --profile ci --stack-name smoke-denied --template-body '{"Resources":{"B":{"Type":"AWS::SNS::Topic"}}}'
+          denied "ec2:CreateVpc" aws ec2 create-vpc --profile ci --cidr-block 10.88.0.0/16
+
+          CODE=$(api report "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, test:"smoke", phase:"runtime", result:"success"}')"); expect 200 "$CODE" "report"
+          [ "$FAILED" = 0 ]
