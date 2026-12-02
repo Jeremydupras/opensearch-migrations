@@ -1,0 +1,86 @@
+name: AWS CI request lease
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Test profile to lease an account for
+        type: string
+        default: smoke-test
+  push:
+    branches:
+      - gha-CIfleet
+    paths:
+      - .github/workflows/aws-ci-request-lease.yml
+
+permissions: {}
+
+jobs:
+  request:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: migrations-ci-request-lease
+    permissions:
+      id-token: write
+    steps:
+      - name: Get credentials for the trusted fleet API role
+        env:
+          ROLE_ARN: ${{ secrets.FLEET_API_TRUSTED_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          STS_TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          echo "::add-mask::$STS_TOKEN"
+          CREDS=$(aws sts assume-role-with-web-identity --no-sign-request --region us-east-1 \
+            --role-arn "$ROLE_ARN" \
+            --role-session-name "request-lease-${GITHUB_RUN_ID}" \
+            --web-identity-token "$STS_TOKEN" \
+            --query Credentials --output json)
+          for field in AccessKeyId SecretAccessKey SessionToken; do
+            echo "::add-mask::$(echo "$CREDS" | jq -r ".$field")"
+          done
+          {
+            echo "AWS_ACCESS_KEY_ID=$(echo "$CREDS" | jq -r .AccessKeyId)"
+            echo "AWS_SECRET_ACCESS_KEY=$(echo "$CREDS" | jq -r .SecretAccessKey)"
+            echo "AWS_SESSION_TOKEN=$(echo "$CREDS" | jq -r .SessionToken)"
+          } >> "$GITHUB_ENV"
+
+      - name: Request a lease
+        id: lease
+        env:
+          LEASE_API: ${{ secrets.FLEET_API_URL }}
+          PROFILE: ${{ inputs.profile || 'smoke-test' }}
+        run: |
+          set -euo pipefail
+          request_lease() {
+            TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=osm-ci-fleet" | jq -r .value)
+            echo "::add-mask::$TOKEN"
+            jq -n --arg t "$TOKEN" --arg p "$PROFILE" '{token:$t, profile:$p}' |
+              curl -sS -o lease.json -w '%{http_code}' -X POST "${LEASE_API%/}/request-lease" \
+                --aws-sigv4 "aws:amz:us-east-1:execute-api" \
+                --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
+                -H "x-amz-security-token: $AWS_SESSION_TOKEN" \
+                -H "content-type: application/json" -d @-
+          }
+          DEADLINE=$(( $(date +%s) + 3*60 ))
+          while true; do
+            CODE=$(request_lease)
+            [ "$CODE" = 200 ] && break
+            [ "$CODE" = 429 ] || { echo "::error::request-lease failed ($CODE)"; cat lease.json; echo; exit 1; }
+            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+              echo "::error::No test account became free within 3 minutes"
+              exit 1
+            fi
+            sleep 20
+          done
+          jq . lease.json
+          for k in leaseId environment provision_role runtime_role cleanup_role; do
+            echo "$k=$(jq -r ".$k // empty" lease.json)" >> "$GITHUB_OUTPUT"
+          done
+          {
+            echo "### Lease granted"
+            echo '```json'
+            jq . lease.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
