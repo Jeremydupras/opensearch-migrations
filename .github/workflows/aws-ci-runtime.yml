@@ -99,7 +99,7 @@ jobs:
           aws ec2 describe-vpcs --profile ci --vpc-ids "$VPC" --query 'Vpcs[0].VpcId' --output text
           denied "iam:ListRoles" aws iam list-roles --profile ci
           denied "iam:CreateRole" aws iam create-role --profile ci --role-name smoke-test-role --assume-role-policy-document '{"Version":"2012-10-17","Statement":[]}'
-          denied "sts:AssumeRole" aws sts assume-role --profile ci --role-arn "$RUNTIME_ROLE" --role-session-name x
+          denied "sts:AssumeRole" aws sts assume-role --profile ci --role-arn "$RUNTIME_ROLE" --role-session-name probe
           denied "cloudformation:CreateStack" aws cloudformation create-stack --profile ci --stack-name smoke-denied --template-body '{"Resources":{"B":{"Type":"AWS::SNS::Topic"}}}'
           denied "ec2:CreateVpc" aws ec2 create-vpc --profile ci --cidr-block 10.88.0.0/16
 
