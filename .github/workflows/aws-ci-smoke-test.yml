@@ -1,0 +1,30 @@
+name: AWS CI smoke test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - gha-CIfleet
+    paths:
+      - .github/workflows/aws-ci-smoke-test.yml
+
+permissions: {}
+
+jobs:
+  lease:
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/aws-ci-request-lease.yml
+    secrets: inherit
+    with:
+      profile: smoke-test
+
+  release:
+    needs: lease
+    if: ${{ !cancelled() && needs.lease.result == 'success' }}
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/aws-ci-release.yml
+    secrets: inherit
+    with:
+      lease_id: ${{ needs.lease.outputs.lease_id }}

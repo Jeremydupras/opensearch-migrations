@@ -1,0 +1,60 @@
+name: AWS CI release
+
+on:
+  workflow_call:
+    inputs:
+      lease_id:
+        description: The lease to give back
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: migrations-ci-release
+    permissions:
+      id-token: write
+    steps:
+      - name: Get credentials for the trusted fleet API role
+        env:
+          ROLE_ARN: ${{ secrets.FLEET_API_TRUSTED_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          STS_TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          echo "::add-mask::$STS_TOKEN"
+          CREDS=$(aws sts assume-role-with-web-identity --no-sign-request --region us-east-1 \
+            --role-arn "$ROLE_ARN" \
+            --role-session-name "release-${GITHUB_RUN_ID}" \
+            --web-identity-token "$STS_TOKEN" \
+            --query Credentials --output json)
+          for field in AccessKeyId SecretAccessKey SessionToken; do
+            echo "::add-mask::$(echo "$CREDS" | jq -r ".$field")"
+          done
+          {
+            echo "AWS_ACCESS_KEY_ID=$(echo "$CREDS" | jq -r .AccessKeyId)"
+            echo "AWS_SECRET_ACCESS_KEY=$(echo "$CREDS" | jq -r .SecretAccessKey)"
+            echo "AWS_SESSION_TOKEN=$(echo "$CREDS" | jq -r .SessionToken)"
+          } >> "$GITHUB_ENV"
+
+      - name: Release the lease
+        env:
+          LEASE_API: ${{ secrets.FLEET_API_URL }}
+          LEASE_ID: ${{ inputs.lease_id }}
+        run: |
+          set -euo pipefail
+          TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=osm-ci-fleet" | jq -r .value)
+          echo "::add-mask::$TOKEN"
+          CODE=$(jq -n --arg t "$TOKEN" --arg l "$LEASE_ID" '{token:$t, leaseId:$l}' |
+            curl -sS -o release.json -w '%{http_code}' -X POST "${LEASE_API%/}/release" \
+              --aws-sigv4 "aws:amz:us-east-1:execute-api" \
+              --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
+              -H "x-amz-security-token: $AWS_SESSION_TOKEN" \
+              -H "content-type: application/json" -d @-)
+          cat release.json; echo
+          [ "$CODE" = 200 ] || { echo "::error::release failed ($CODE)"; exit 1; }
+          echo "### Lease released" >> "$GITHUB_STEP_SUMMARY"

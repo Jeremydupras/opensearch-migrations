@@ -1,27 +1,39 @@
 name: AWS CI request lease
 
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
       profile:
         description: Test profile to lease an account for
         type: string
-        default: smoke-test
-  push:
-    branches:
-      - gha-CIfleet
-    paths:
-      - .github/workflows/aws-ci-request-lease.yml
+        required: true
+    outputs:
+      lease_id:
+        value: ${{ jobs.request.outputs.lease_id }}
+      environment:
+        value: ${{ jobs.request.outputs.environment }}
+      provision_role:
+        value: ${{ jobs.request.outputs.provision_role }}
+      runtime_role:
+        value: ${{ jobs.request.outputs.runtime_role }}
+      cleanup_role:
+        value: ${{ jobs.request.outputs.cleanup_role }}
 
 permissions: {}
 
 jobs:
   request:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     environment: migrations-ci-request-lease
     permissions:
       id-token: write
+    outputs:
+      lease_id: ${{ steps.lease.outputs.leaseId }}
+      environment: ${{ steps.lease.outputs.environment }}
+      provision_role: ${{ steps.lease.outputs.provision_role }}
+      runtime_role: ${{ steps.lease.outputs.runtime_role }}
+      cleanup_role: ${{ steps.lease.outputs.cleanup_role }}
     steps:
       - name: Get credentials for the trusted fleet API role
         env:
@@ -49,30 +61,28 @@ jobs:
         id: lease
         env:
           LEASE_API: ${{ secrets.FLEET_API_URL }}
-          PROFILE: ${{ inputs.profile || 'smoke-test' }}
+          PROFILE: ${{ inputs.profile }}
         run: |
           set -euo pipefail
-          request_lease() {
+          DEADLINE=$(( $(date +%s) + 20*60 ))
+          while true; do
             TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
               "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=osm-ci-fleet" | jq -r .value)
             echo "::add-mask::$TOKEN"
-            jq -n --arg t "$TOKEN" --arg p "$PROFILE" '{token:$t, profile:$p}' |
+            CODE=$(jq -n --arg t "$TOKEN" --arg p "$PROFILE" '{token:$t, profile:$p}' |
               curl -sS -o lease.json -w '%{http_code}' -X POST "${LEASE_API%/}/request-lease" \
                 --aws-sigv4 "aws:amz:us-east-1:execute-api" \
                 --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
                 -H "x-amz-security-token: $AWS_SESSION_TOKEN" \
-                -H "content-type: application/json" -d @-
-          }
-          DEADLINE=$(( $(date +%s) + 3*60 ))
-          while true; do
-            CODE=$(request_lease)
+                -H "content-type: application/json" -d @-)
             [ "$CODE" = 200 ] && break
             [ "$CODE" = 429 ] || { echo "::error::request-lease failed ($CODE)"; cat lease.json; echo; exit 1; }
             if [ "$(date +%s)" -ge "$DEADLINE" ]; then
-              echo "::error::No test account became free within 3 minutes"
+              echo "::error::No test account became free within 20 minutes"
               exit 1
             fi
-            sleep 20
+            echo "No account free yet, trying again in 30 seconds"
+            sleep 30
           done
           jq . lease.json
           for k in leaseId environment provision_role runtime_role cleanup_role; do
