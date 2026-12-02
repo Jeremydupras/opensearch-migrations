@@ -12,12 +12,6 @@ on:
         value: ${{ jobs.request.outputs.lease_id }}
       environment:
         value: ${{ jobs.request.outputs.environment }}
-      provision_role:
-        value: ${{ jobs.request.outputs.provision_role }}
-      runtime_role:
-        value: ${{ jobs.request.outputs.runtime_role }}
-      cleanup_role:
-        value: ${{ jobs.request.outputs.cleanup_role }}
 
 permissions: {}
 
@@ -31,9 +25,6 @@ jobs:
     outputs:
       lease_id: ${{ steps.lease.outputs.leaseId }}
       environment: ${{ steps.lease.outputs.environment }}
-      provision_role: ${{ steps.lease.outputs.provision_role }}
-      runtime_role: ${{ steps.lease.outputs.runtime_role }}
-      cleanup_role: ${{ steps.lease.outputs.cleanup_role }}
     steps:
       - name: Get credentials for the trusted fleet API role
         env:
@@ -100,7 +91,7 @@ jobs:
             sleep 30
           done
           jq . lease.json
-          for k in leaseId environment provision_role runtime_role cleanup_role; do
+          for k in leaseId environment; do
             echo "$k=$(jq -r ".$k // empty" lease.json)" >> "$GITHUB_OUTPUT"
           done
           {

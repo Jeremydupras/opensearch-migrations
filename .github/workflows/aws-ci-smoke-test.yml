@@ -28,7 +28,6 @@ jobs:
     with:
       lease_id: ${{ needs.lease.outputs.lease_id }}
       environment: ${{ needs.lease.outputs.environment }}
-      provision_role: ${{ needs.lease.outputs.provision_role }}
 
   runtime:
     needs: [lease, provision]
@@ -39,7 +38,6 @@ jobs:
     with:
       lease_id: ${{ needs.lease.outputs.lease_id }}
       environment: ${{ needs.lease.outputs.environment }}
-      runtime_role: ${{ needs.lease.outputs.runtime_role }}
 
   cleanup:
     needs: [lease, provision, runtime]
@@ -51,7 +49,6 @@ jobs:
     with:
       lease_id: ${{ needs.lease.outputs.lease_id }}
       environment: ${{ needs.lease.outputs.environment }}
-      cleanup_role: ${{ needs.lease.outputs.cleanup_role }}
 
   release:
     needs: [lease, cleanup]

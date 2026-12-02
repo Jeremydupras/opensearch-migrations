@@ -9,9 +9,6 @@ on:
       environment:
         type: string
         required: true
-      runtime_role:
-        type: string
-        required: true
 
 permissions: {}
 
@@ -27,7 +24,6 @@ jobs:
         env:
           LEASE_API: ${{ secrets.FLEET_API_URL }}
           API_ROLE: ${{ secrets.FLEET_API_RUNTIME_ROLE_ARN }}
-          RUNTIME_ROLE: ${{ inputs.runtime_role }}
           LEASE_ID: ${{ inputs.lease_id }}
         run: |
           set -euo pipefail
@@ -80,9 +76,28 @@ jobs:
             fi
           }
 
+          issue() {
+            local profile="$1" phase="$2"
+            api issue-credentials "$(jq -n --arg l "$LEASE_ID" --arg p "$phase" '{leaseId:$l, phase:$p}')"
+            if [ "$CODE" != 200 ]; then echo "::error::issue-credentials for $phase returned $CODE"; cat api.json; echo; return 1; fi
+            for field in accessKeyId secretAccessKey sessionToken; do
+              echo "::add-mask::$(jq -r ".$field" api.json)"
+            done
+            aws configure set aws_access_key_id "$(jq -r .accessKeyId api.json)" --profile "$profile"
+            aws configure set aws_secret_access_key "$(jq -r .secretAccessKey api.json)" --profile "$profile"
+            aws configure set aws_session_token "$(jq -r .sessionToken api.json)" --profile "$profile"
+            aws configure set region us-east-1 --profile "$profile"
+            ROLE_ARN=$(jq -r .roleArn api.json)
+            rm -f api.json
+          }
+
           FAILED=0
           assume api "$API_ROLE" "runtime-api-${GITHUB_RUN_ID}"
-          assume ci "$RUNTIME_ROLE" "runtime-${GITHUB_RUN_ID}"
+          issue ci runtime
+
+          echo "== credentials for another phase are refused"
+          api issue-credentials "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, phase:"cleanup"}')"; expect 403 "$CODE" "issue-credentials for cleanup from the runtime workflow"
+
 
           echo "== the API as the runtime role: allowed methods"
           api get-manifest "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l}')"; expect 200 "$CODE" "get-manifest"
@@ -99,7 +114,7 @@ jobs:
           aws ec2 describe-vpcs --profile ci --vpc-ids "$VPC" --query 'Vpcs[0].VpcId' --output text
           denied "iam:ListRoles" aws iam list-roles --profile ci
           denied "iam:CreateRole" aws iam create-role --profile ci --role-name smoke-test-role --assume-role-policy-document '{"Version":"2012-10-17","Statement":[]}'
-          denied "sts:AssumeRole" aws sts assume-role --profile ci --role-arn "$RUNTIME_ROLE" --role-session-name probe
+          denied "sts:AssumeRole" aws sts assume-role --profile ci --role-arn "$ROLE_ARN" --role-session-name probe
           denied "cloudformation:CreateStack" aws cloudformation create-stack --profile ci --stack-name smoke-denied --template-body '{"Resources":{"B":{"Type":"AWS::SNS::Topic"}}}'
           denied "ec2:CreateVpc" aws ec2 create-vpc --profile ci --cidr-block 10.88.0.0/16
 
