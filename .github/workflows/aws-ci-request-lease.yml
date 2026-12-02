@@ -57,6 +57,21 @@ jobs:
             echo "AWS_SESSION_TOKEN=$(echo "$CREDS" | jq -r .SessionToken)"
           } >> "$GITHUB_ENV"
 
+      - name: Show the claims in the token the API will check
+        run: |
+          set -euo pipefail
+          TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=osm-ci-fleet" | jq -r .value)
+          echo "::add-mask::$TOKEN"
+          CLAIMS=$(echo "$TOKEN" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null | jq 'del(.jti)')
+          echo "$CLAIMS" | jq '{actor, actor_id, triggering_actor, event_name, run_id, run_attempt, workflow, ref, sha, repository, environment, job_workflow_ref}'
+          {
+            echo "### Token claims"
+            echo '```json'
+            echo "$CLAIMS" | jq .
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Request a lease
         id: lease
         env:
