@@ -6,7 +6,7 @@ on:
     branches:
       - gha-CIfleet
     paths:
-      - .github/workflows/aws-ci-smoke-test.yml
+      - .github/workflows/aws-ci-*.yml
 
 permissions: {}
 
