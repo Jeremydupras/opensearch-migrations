@@ -80,15 +80,19 @@ jobs:
                 --aws-sigv4 "aws:amz:us-east-1:execute-api" \
                 --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
                 -H "x-amz-security-token: $AWS_SESSION_TOKEN" \
-                -H "content-type: application/json" -d @-)
+                -H "content-type: application/json" -d @-) || CODE=000
             [ "$CODE" = 200 ] && break
-            [ "$CODE" = 429 ] || { echo "::error::request-lease failed ($CODE)"; cat lease.json; echo; exit 1; }
+            case "$CODE" in
+              429) WAIT=30; WHY="No account free yet" ;;
+              000|500|502|503|504) WAIT=10; WHY="The lease API did not answer cleanly ($CODE)" ;;
+              *) echo "::error::request-lease failed ($CODE)"; cat lease.json; echo; exit 1 ;;
+            esac
             if [ "$(date +%s)" -ge "$DEADLINE" ]; then
-              echo "::error::No test account became free within 20 minutes"
+              echo "::error::No lease within 20 minutes (last answer $CODE)"
               exit 1
             fi
-            echo "No account free yet, trying again in 30 seconds"
-            sleep 30
+            echo "$WHY, trying again in $WAIT seconds"
+            sleep "$WAIT"
           done
           jq . lease.json
           for k in leaseId environment; do

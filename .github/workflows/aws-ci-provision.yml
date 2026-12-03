@@ -69,6 +69,23 @@ jobs:
             if [ "$got" = "$want" ]; then echo "ok: $label -> $got"; else echo "::error::$label returned $got, wanted $want"; cat api.json; echo; FAILED=1; fi
           }
 
+          refuse() {
+            local want="$1" got="$2" label="$3"
+            if [ "$got" = "$want" ]; then
+              echo "ok: $label -> $got"
+            else
+              if [ "$got" = 200 ]; then
+                for field in accessKeyId secretAccessKey sessionToken; do
+                  value=$(jq -r ".$field // empty" api.json 2>/dev/null || true)
+                  [ -z "$value" ] || echo "::add-mask::$value"
+                done
+              fi
+              echo "::error::$label returned $got, wanted $want"
+              FAILED=1
+            fi
+            rm -f api.json
+          }
+
           denied() {
             local label="$1"; shift
             if out=$("$@" 2>&1); then echo "::error::$label was allowed"; FAILED=1; else
@@ -95,7 +112,7 @@ jobs:
           issue ci provision
 
           echo "== credentials for another phase are refused"
-          api issue-credentials "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, phase:"runtime"}')"; expect 403 "$CODE" "issue-credentials for runtime from the provision workflow"
+          api issue-credentials "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, phase:"runtime"}')"; refuse 403 "$CODE" "issue-credentials for runtime from the provision workflow"
 
           aws sts get-caller-identity --profile ci --query Arn --output text
           cat > stack.yml <<'TEMPLATE'
