@@ -122,14 +122,30 @@ jobs:
 
           echo "== the cleanup role in the account"
           STACK="osm-smoke-${GITHUB_RUN_ID}"
-          aws cloudformation delete-stack --profile ci --stack-name "$STACK"
-          for _ in $(seq 1 36); do
-            if aws cloudformation list-stacks --profile ci --stack-status-filter DELETE_COMPLETE --query "StackSummaries[?StackName=='$STACK'].StackName" --output text | grep -q "$STACK"; then
-              echo "stack deleted"; break
+          STACK_ID=$(aws cloudformation describe-stacks --profile ci --stack-name "$STACK" --query 'Stacks[0].StackId' --output text 2>/dev/null || true)
+          if [ -z "$STACK_ID" ] || [ "$STACK_ID" = None ]; then
+            echo "::error::The stack $STACK was not found, so its deletion cannot be confirmed"
+            FAILED=1
+          else
+            aws cloudformation delete-stack --profile ci --stack-name "$STACK_ID"
+            DELETED=0
+            for _ in $(seq 1 60); do
+              STATUS=$(aws cloudformation describe-stacks --profile ci --stack-name "$STACK_ID" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo UNKNOWN)
+              if [ "$STATUS" = DELETE_COMPLETE ]; then
+                echo "stack deleted"; DELETED=1; break
+              fi
+              if [ "$STATUS" = DELETE_FAILED ]; then
+                break
+              fi
+              sleep 10
+            done
+            if [ "$DELETED" != 1 ]; then
+              echo "::error::The stack $STACK was not confirmed deleted (last status $STATUS)"
+              FAILED=1
             fi
-            sleep 10
-          done
+          fi
           denied "ec2:CreateVpc" aws ec2 create-vpc --profile ci --cidr-block 10.89.0.0/16
 
-          api report "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, test:"smoke", phase:"cleanup", result:"success"}')"; expect 200 "$CODE" "report"
+          RESULT=success; [ "$FAILED" = 0 ] || RESULT=failure
+          api report "$(jq -n --arg l "$LEASE_ID" --arg r "$RESULT" '{leaseId:$l, test:"smoke", phase:"cleanup", result:$r}')"; expect 200 "$CODE" "report"
           [ "$FAILED" = 0 ]

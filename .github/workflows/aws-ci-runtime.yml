@@ -135,5 +135,6 @@ jobs:
           denied "cloudformation:CreateStack" aws cloudformation create-stack --profile ci --stack-name smoke-denied --template-body '{"Resources":{"B":{"Type":"AWS::SNS::Topic"}}}'
           denied "ec2:CreateVpc" aws ec2 create-vpc --profile ci --cidr-block 10.88.0.0/16
 
-          api report "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, test:"smoke", phase:"runtime", result:"success"}')"; expect 200 "$CODE" "report"
+          RESULT=success; [ "$FAILED" = 0 ] || RESULT=failure
+          api report "$(jq -n --arg l "$LEASE_ID" --arg r "$RESULT" '{leaseId:$l, test:"smoke", phase:"runtime", result:$r}')"; expect 200 "$CODE" "report"
           [ "$FAILED" = 0 ]
