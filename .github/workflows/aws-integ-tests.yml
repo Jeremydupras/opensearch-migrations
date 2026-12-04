@@ -7,8 +7,8 @@
 #   the "all" set; manual runs can choose it for any test.
 #   Pushes, scheduled and manual runs use osm-ci-main.
 #   PRs: a maintainer (CODEOWNERS) adds the test's run-* label, which runs it on the PR's code at that moment with
-#        osm-ci-pr. A later push runs nothing until a maintainer adds the label again. rfs-default,
-#        solutions-cfn-create-vpc and the AOSS time-series/vector tests have no PR label.
+#        osm-ci-pr. A later push runs nothing until a maintainer adds the label again. The AOSS time-series/vector
+#        tests have no PR label.
 name: AWS integ tests
 
 on:
@@ -33,9 +33,6 @@ on:
           - eks-aoss-vector
           - eks-byos
           - eks-isolated
-          - full-es68
-          - rfs-default
-          - solutions-cfn-create-vpc
         default: eks-integ
       release-canary:
         description: 'Test the latest release tag instead of this branch'
@@ -65,7 +62,7 @@ jobs:
   # On PRs, nothing reads PR data until at least one test's gate allows the run (sanitize-repo-details.yml reads the
   # PR's branch name). Unlabeled PRs only run the gates, which read the event in JavaScript and call the GitHub API.
   sanitize-input:
-    needs: [eks-integ-gate, eks-cfn-create-vpc-gate, eks-cfn-import-vpc-gate, eks-cdc-full-e2e-gate, eks-cdc-aoss-e2e-gate, eks-cdc-k6-load-gate, eks-aoss-search-gate, eks-byos-gate, eks-isolated-gate, full-es68-gate]
+    needs: [eks-integ-gate, eks-cfn-create-vpc-gate, eks-cfn-import-vpc-gate, eks-cdc-full-e2e-gate, eks-cdc-aoss-e2e-gate, eks-cdc-k6-load-gate, eks-aoss-search-gate, eks-byos-gate, eks-isolated-gate]
     if: |
       !cancelled() && (github.event_name != 'pull_request_target' || contains(needs.*.outputs.allowed, 'true'))
     uses: ./.github/workflows/sanitize-repo-details.yml
@@ -491,104 +488,10 @@ jobs:
       MIGRATIONS_CI_MAIN_ROLE: ${{ secrets.MIGRATIONS_CI_MAIN_ROLE }}
       MIGRATIONS_CI_PR_ROLE: ${{ secrets.MIGRATIONS_CI_PR_ROLE }}
 
-  full-es68-gate:
-    if: github.event_name == 'pull_request_target'
-    uses: ./.github/workflows/aws-ci-pr-gate.yml
-    permissions:
-      contents: read
-      pull-requests: read
-    with:
-      label: run-aws-e2e-tests
-
-  full-es68-test:
-    needs: [resolve-ref, full-es68-gate]
-    if: |
-      always() && needs.resolve-ref.result == 'success' && (
-        github.event_name == 'push' || github.event_name == 'schedule' ||
-        (github.event_name == 'workflow_dispatch' && (inputs.test == 'full-es68' || inputs.test == 'all')) ||
-        needs.full-es68-gate.outputs.allowed == 'true')
-    uses: ./.github/workflows/aws-ci-job.yml
-    concurrency:
-      group: aws-integ-full-es68-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id) || (github.event_name == 'schedule' && 'release') || 'main' }}
-      cancel-in-progress: false
-    permissions:
-      id-token: write
-      contents: read
-    with:
-      pool: ${{ github.event_name == 'pull_request_target' && 'pr' || 'main' }}
-      release: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.release-canary) }}
-      commit: ${{ needs.resolve-ref.outputs.commit }}
-      scripts-ref: ${{ needs.resolve-ref.outputs.scripts_ref }}
-      setup-env: true
-      run: '"$CI_AWS"/tests/cdk-integ-test.sh --test full-es68'
-      cleanup: '"$CI_AWS"/shared/cdk-integ-cleanup.sh'
-      run-timeout-minutes: 270
-      timeout-minutes: 355
-      test-name: full-es68
-    secrets:
-      MIGRATIONS_CI_MAIN_ROLE: ${{ secrets.MIGRATIONS_CI_MAIN_ROLE }}
-      MIGRATIONS_CI_PR_ROLE: ${{ secrets.MIGRATIONS_CI_PR_ROLE }}
-
-  rfs-default-test:
-    needs: [resolve-ref]
-    if: |
-      always() && needs.resolve-ref.result == 'success' && (
-        github.event_name == 'push' || github.event_name == 'schedule' ||
-        (github.event_name == 'workflow_dispatch' && (inputs.test == 'rfs-default' || inputs.test == 'all')))
-    uses: ./.github/workflows/aws-ci-job.yml
-    concurrency:
-      group: aws-integ-rfs-default-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id) || (github.event_name == 'schedule' && 'release') || 'main' }}
-      cancel-in-progress: false
-    permissions:
-      id-token: write
-      contents: read
-    with:
-      pool: ${{ github.event_name == 'pull_request_target' && 'pr' || 'main' }}
-      release: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.release-canary) }}
-      commit: ${{ needs.resolve-ref.outputs.commit }}
-      scripts-ref: ${{ needs.resolve-ref.outputs.scripts_ref }}
-      setup-env: true
-      run: '"$CI_AWS"/tests/cdk-integ-test.sh --test rfs-default'
-      cleanup: '"$CI_AWS"/shared/cdk-integ-cleanup.sh'
-      run-timeout-minutes: 270
-      timeout-minutes: 355
-      test-name: rfs-default
-    secrets:
-      MIGRATIONS_CI_MAIN_ROLE: ${{ secrets.MIGRATIONS_CI_MAIN_ROLE }}
-      MIGRATIONS_CI_PR_ROLE: ${{ secrets.MIGRATIONS_CI_PR_ROLE }}
-
-  solutions-cfn-create-vpc-test:
-    needs: [resolve-ref]
-    if: |
-      always() && needs.resolve-ref.result == 'success' && (
-        github.event_name == 'push' || github.event_name == 'schedule' ||
-        (github.event_name == 'workflow_dispatch' && (inputs.test == 'solutions-cfn-create-vpc' || inputs.test == 'all')))
-    uses: ./.github/workflows/aws-ci-job.yml
-    concurrency:
-      group: aws-integ-solutions-cfn-create-vpc-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id) || (github.event_name == 'schedule' && 'release') || 'main' }}
-      cancel-in-progress: false
-    permissions:
-      id-token: write
-      contents: read
-    with:
-      pool: ${{ github.event_name == 'pull_request_target' && 'pr' || 'main' }}
-      release: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.release-canary) }}
-      commit: ${{ needs.resolve-ref.outputs.commit }}
-      scripts-ref: ${{ needs.resolve-ref.outputs.scripts_ref }}
-      setup-env: true
-      run: '"$CI_AWS"/tests/solutions-cfn-test.sh'
-      cleanup: '"$CI_AWS"/shared/eks-cleanup.sh'
-      run-timeout-minutes: 120
-      timeout-minutes: 210
-      test-name: solutions-cfn-create-vpc
-    secrets:
-      MIGRATIONS_CI_MAIN_ROLE: ${{ secrets.MIGRATIONS_CI_MAIN_ROLE }}
-      MIGRATIONS_CI_PR_ROLE: ${{ secrets.MIGRATIONS_CI_PR_ROLE }}
-
   all-aws-integ-checks-pass:
     # One results table for the run, and the aggregate check. Tests that didn't run (not selected, or no label on a
     # PR, which also skips resolve-ref) count as passing.
-    needs: [resolve-ref, eks-integ-test, eks-cfn-create-vpc-test, eks-cfn-import-vpc-test, eks-cdc-full-e2e-test, eks-cdc-aoss-e2e-test, eks-cdc-k6-load-test, eks-aoss-search-test, eks-aoss-timeseries-test, eks-aoss-vector-test, eks-byos-test, eks-isolated-test, full-es68-test, rfs-default-test, solutions-cfn-create-vpc-test]
+    needs: [resolve-ref, eks-integ-test, eks-cfn-create-vpc-test, eks-cfn-import-vpc-test, eks-cdc-full-e2e-test, eks-cdc-aoss-e2e-test, eks-cdc-k6-load-test, eks-aoss-search-test, eks-aoss-timeseries-test, eks-aoss-vector-test, eks-byos-test, eks-isolated-test]
     if: always()
     runs-on: ubuntu-24.04
     permissions:

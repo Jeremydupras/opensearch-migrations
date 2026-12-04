@@ -77,7 +77,7 @@ export AWS_PROFILE=<profile> AWS_REGION=us-east-1
 2. **Bootstrap CDK** for this stack (default qualifier `hnb659fds`): `npx cdk bootstrap aws://<account-id>/us-east-1`.
 3. **Deploy this stack**, as in [Changing this stack](#changing-this-stack). The outputs are the two test role ARNs
    and the snapshot library bucket.
-4. **Bootstrap CDK for the tests.** The CDK-based tests (full-es68, rfs-default, the cluster app) deploy with their own
+4. **Bootstrap CDK for the tests.** The CDK-based tests (the EKS tests and the cluster app) deploy with their own
    qualifier, whose execution role carries the test boundary; the boundary must exist first (step 3):
 
    ```bash
