@@ -38,12 +38,18 @@ function isPlainObject(value: unknown): value is Record<string, YamlValue> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// Kubernetes reads manifests with YAML 1.1 rules, which resolve these plain scalars to booleans, nulls
+// or numbers rather than strings: an unquoted ON or OFF in an enum would become true or false.
+const YAML_11_NON_STRING_WORD = /^(?:y|yes|n|no|true|false|on|off|null|~|[-+]?\.(?:inf|nan))$/i;
+// Integers, floats, sexagesimals (1:30) and dates all start like this.
+const YAML_11_NUMBER_LIKE = /^[-+.]?[0-9]/;
+
 function yamlScalar(value: YamlScalar): string {
     if (value === null) return "null";
     if (typeof value === "number" || typeof value === "boolean") return String(value);
-    if (value === "true" || value === "false" || value === "null") return JSON.stringify(value);
     if (value === "{}") return "{}";
-    if (/^[A-Za-z0-9_.{}[\]\/:"' -]+$/.test(value) && !value.startsWith("{{")) {
+    if (/^[A-Za-z0-9_.{}[\]\/:"' -]+$/.test(value) && !value.startsWith("{{")
+        && !YAML_11_NON_STRING_WORD.test(value) && !YAML_11_NUMBER_LIKE.test(value)) {
         return value;
     }
     return JSON.stringify(value);
@@ -143,14 +149,18 @@ function specPropertiesFor(resource: ResourceProjection): Record<string, YamlVal
 }
 
 function statusSchemaFor(resource: ResourceProjection): Record<string, YamlValue> {
-    const readyPhases = resource.lifecycle === "terminal"
-        ? ["Created", "Pending", "Completed", "Deleting", "Error"]
+    const allowedPhases = resource.lifecycle === "terminal"
+        ? ["Created", "Pending", "Completed", "Failed", "Deleting", "Error"]
         : resource.lifecycle === "approvalGate"
             ? ["Created", "Pending", "Approved", "Error"]
             : ["Created", "Pending", "Ready", "Deleting", "Error"];
 
+    if (resource.kind === "SnapshotMigration") {
+        allowedPhases.push("Paused");
+    }
+
     const common: Record<string, YamlValue> = {
-        phase: {type: "string", enum: readyPhases},
+        phase: {type: "string", enum: allowedPhases},
         lastAppliedGeneration: {type: "integer"},
     };
     if (resource.lifecycle !== "approvalGate") {
@@ -446,6 +456,19 @@ function policyFor(resource: ResourceProjection, fields: ProjectedField[]): stri
         "has(oldObject.status) && has(oldObject.status.phase) && oldObject.status.phase == 'Created'";
 
     for (const field of impossible) {
+        const oldPath = celPath(field.specPath, "oldObject");
+        const newPath = celPath(field.specPath);
+        const oldPresent = presentExpression(field.specPath, "oldObject");
+        const newPresent = presentExpression(field.specPath, "object");
+        if (field.invariant === "nonDecreasingMemoryCeiling") {
+            const ceiling = (path: string) => `quantity(${path}[size(${path}) - 1])`;
+            validations.push(validationRule(
+                `!(${oldPresent}) || size(${oldPath}) == 0 || ` +
+                `((${newPresent}) && size(${newPath}) > 0 && ` +
+                `${ceiling(newPath)}.compareTo(${ceiling(oldPath)}) >= 0)`,
+                "The backfill memory ceiling cannot decrease or be removed."));
+            continue;
+        }
         validations.push(validationRule(
             `(${firstPopulationAllowed}) ||\n(${equalityExpression(field)}) ||\n${changeRestrictionOverrideExpression(field)}`,
             `Impossible: ${field.specPath.join(".")} cannot be changed. Delete and recreate.`

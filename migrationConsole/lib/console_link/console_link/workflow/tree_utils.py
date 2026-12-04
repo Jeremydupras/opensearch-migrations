@@ -19,6 +19,12 @@ SNAPSHOT_MIGRATION_PLURAL = 'snapshotmigrations'
 DATA_SNAPSHOT_PLURAL = 'datasnapshots'
 
 APPROVAL_TEMPLATE_NAME = 'waitforuserapproval'
+# resource-management templates that block on a CR whose status the monitor CronJobs
+# keep current. Matched by template rather than step name: step names vary by caller
+# (waitIndefinitelyForSnapshotMigration, ...Deps, waitIndefinitelyForSnapshot,
+# waitIndefinitelyForCompletion) and a rename silently blanked the overlay before.
+SNAPSHOT_MIGRATION_WAIT_TEMPLATE_NAME = 'waitindefinitelyforsnapshotmigration'
+DATA_SNAPSHOT_WAIT_TEMPLATE_NAME = 'waitindefinitelyfordatasnapshot'
 
 
 @dataclass
@@ -184,12 +190,18 @@ def _default_data_snapshot_reader(name: str, namespace: str) -> Dict[str, Any]:
     )
 
 
+def _node_template_name(node: Dict[str, Any]) -> str:
+    tref = node.get('templateRef') or node.get('template_ref') or {}
+    name = tref.get('template') or node.get('templateName') or node.get('template_name') or ''
+    return name.lower()
+
+
 def _is_snapshot_migration_wait_node(node: Dict[str, Any]) -> bool:
-    return _normalize_attempt_suffix(node.get('display_name', '')) == 'waitForSnapshotMigration'
+    return _node_template_name(node) == SNAPSHOT_MIGRATION_WAIT_TEMPLATE_NAME
 
 
 def _is_data_snapshot_wait_node(node: Dict[str, Any]) -> bool:
-    return _normalize_attempt_suffix(node.get('display_name', '')) == 'waitForDataSnapshot'
+    return _node_template_name(node) == DATA_SNAPSHOT_WAIT_TEMPLATE_NAME
 
 
 def overlay_snapshot_migration_backfill_status(
@@ -622,9 +634,31 @@ def get_node_phase(node: dict) -> str:
 def _format_number(value: Any) -> Optional[str]:
     if isinstance(value, bool) or value is None:
         return None
-    if isinstance(value, (int, float)):
-        return f"{value:g}"
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return f"{value:.4f}".rstrip("0").rstrip(".")
     return str(value)
+
+
+def failed_count_as_of(backfill: Dict[str, Any]) -> Optional[str]:
+    """When the failed-document count shown was taken, if that wasn't this refresh: the monitor keeps the last
+    count when it can't take a new one, and counts only grow, so that one is a lower bound."""
+    counted_at = (backfill.get('failures') or {}).get('countedAt')
+    return counted_at if counted_at and counted_at != backfill.get('updatedAt') else None
+
+
+def failed_documents_part(backfill: Dict[str, Any]) -> Optional[str]:
+    """The failed-document count for a one-line backfill status, named as documents since the counts around it
+    are shards: "failed docs 3", or "failed docs at least 3" for a count kept from an earlier refresh. None
+    when there are none, or none were counted."""
+    failed = ((backfill.get('summary') or {}).get('documentsFailed')) or 0
+    if failed <= 0:
+        return None
+    at_least = "at least " if failed_count_as_of(backfill) else ""
+    return f"failed docs {at_least}{_format_number(failed)}"
 
 
 def _format_snapshot_migration_backfill_status(status: Dict[str, Any]) -> Optional[str]:
@@ -651,10 +685,14 @@ def _format_snapshot_migration_backfill_status(status: Dict[str, Any]) -> Option
     if shards_waiting is not None:
         details.append(f"waiting {shards_waiting}")
 
+    failed_documents = failed_documents_part(status)
+    if failed_documents:
+        details.append(failed_documents)
+
     parts = [str(phase)] if phase else []
     if details:
         parts.append(f"({', '.join(details)})")
-    elif message:
+    if message and (not details or phase == "Paused"):
         parts.append(str(message))
 
     if not parts:
@@ -663,6 +701,8 @@ def _format_snapshot_migration_backfill_status(status: Dict[str, Any]) -> Option
     rendered = f"RFS: {' '.join(parts)}"
     if updated_at:
         rendered += f" updated {updated_at}"
+    if status.get('checkError'):
+        rendered += f", last check failed at {status.get('checkedAt')}"
     return rendered
 
 

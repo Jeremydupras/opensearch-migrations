@@ -271,6 +271,7 @@ Downstream dependencies that consume the proxy's checksum:
 | `spec.kafkaClusterName` | **Gated** | Changes which Kafka cluster receives captured traffic | Yes (rolling) | ❌ | ❌ |
 | `spec.kafkaTopicName` | **Gated** | Changes which topic receives captured traffic | Yes (rolling) | ❌ | ❌ |
 | `spec.tls.mode` | **Gated**  | TLS mode switch requires cert/secret changes | Yes (rolling) | ❌ | ❌ |
+| `spec.sslProtocols` | **Gated**  | Changes which TLS versions clients may use | Yes (rolling) | ❌ | ❌ |
 | `spec.podReplicas` | Safe       | Scaling is safe, Deployment handles rolling | No | ❌ | ❌ |
 | `spec.resources` | Safe       | Resource limits/requests | Yes (rolling) | ❌ | ❌ |
 | `spec.internetFacing` | Impossible | Changes load balancer scheme; recreate Service | N/A | ❌ | ❌ |
@@ -410,6 +411,8 @@ Every field of `documentBackfillConfig` is listed here; a test in `orchestration
 | `spec.documentBackfillConfig.failedDocumentStreamS3Endpoint` | Safe |  | ❌ |
 | `spec.documentBackfillConfig.failedDocumentStreamMaxBufferBytes` | Safe |  | ❌ |
 | `spec.documentBackfillConfig.positionGapStopword` | Impossible |  | ✅ |
+| `spec.documentBackfillConfig.memoryScaling` | Safe | Add or raise `maxMemory` using `workflow configure edit` and `workflow submit`. The effective ceiling cannot decrease. Existing tier numbers keep their sizes. | ❌ |
+| `spec.documentBackfillConfig.maxTotalPods` | Safe | Fleet-wide pod budget across tiers; throughput only | ❌ |
 
 ---
 
