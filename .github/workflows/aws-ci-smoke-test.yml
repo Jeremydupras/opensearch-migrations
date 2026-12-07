@@ -23,6 +23,8 @@ jobs:
     needs: lease
     permissions:
       id-token: write
+      contents: read
+      actions: read
     uses: ./.github/workflows/aws-ci-provision.yml
     secrets: inherit
     with:
@@ -33,6 +35,8 @@ jobs:
     needs: [lease, provision]
     permissions:
       id-token: write
+      contents: read
+      actions: read
     uses: ./.github/workflows/aws-ci-runtime.yml
     secrets: inherit
     with:
@@ -44,6 +48,8 @@ jobs:
     if: ${{ !cancelled() && needs.lease.result == 'success' }}
     permissions:
       id-token: write
+      contents: read
+      actions: read
     uses: ./.github/workflows/aws-ci-cleanup.yml
     secrets: inherit
     with:

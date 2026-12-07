@@ -1,0 +1,64 @@
+name: Fleet EKS Create-VPC Solutions test
+
+on:
+  workflow_dispatch:
+permissions: {}
+
+jobs:
+  lease:
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/aws-ci-request-lease.yml
+    secrets: inherit
+    with:
+      profile: eks-create-vpc
+
+  provision:
+    needs: lease
+    permissions:
+      id-token: write
+      contents: read
+      actions: read
+    uses: ./.github/workflows/aws-ci-provision.yml
+    secrets: inherit
+    with:
+      lease_id: ${{ needs.lease.outputs.lease_id }}
+      environment: ${{ needs.lease.outputs.environment }}
+      workload: eks-create-vpc
+
+  runtime:
+    needs: lease
+    permissions:
+      id-token: write
+      contents: read
+      actions: read
+    uses: ./.github/workflows/aws-ci-runtime.yml
+    secrets: inherit
+    with:
+      lease_id: ${{ needs.lease.outputs.lease_id }}
+      environment: ${{ needs.lease.outputs.environment }}
+      workload: eks-create-vpc
+
+  cleanup:
+    needs: [lease, provision, runtime]
+    if: ${{ !cancelled() && needs.lease.result == 'success' }}
+    permissions:
+      id-token: write
+      contents: read
+      actions: read
+    uses: ./.github/workflows/aws-ci-cleanup.yml
+    secrets: inherit
+    with:
+      lease_id: ${{ needs.lease.outputs.lease_id }}
+      environment: ${{ needs.lease.outputs.environment }}
+      workload: eks-create-vpc
+
+  release:
+    needs: [lease, cleanup]
+    if: ${{ !cancelled() && needs.lease.result == 'success' }}
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/aws-ci-release.yml
+    secrets: inherit
+    with:
+      lease_id: ${{ needs.lease.outputs.lease_id }}

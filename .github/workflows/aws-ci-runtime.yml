@@ -3,6 +3,9 @@ name: AWS CI runtime
 on:
   workflow_call:
     inputs:
+      workload:
+        type: string
+        default: smoke-test
       lease_id:
         type: string
         required: true
@@ -15,16 +18,48 @@ permissions: {}
 jobs:
   runtime:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.workload == 'eks-create-vpc' && 80 || 30 }}
     environment: ${{ inputs.environment }}
     permissions:
       id-token: write
+      contents: read
+      actions: read
     steps:
+      - name: Identify the trusted reusable workflow revision
+        if: inputs.workload == 'eks-create-vpc'
+        id: revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=osm-ci-fleet" | jq -er .value)
+          sha=$(jq -Rer 'split(".")[1] | gsub("-";"+") | gsub("_";"/") | @base64d | fromjson | .job_workflow_sha' <<< "$token")
+          [[ $sha =~ ^[a-f0-9]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.workload == 'eks-create-vpc'
+        with:
+          ref: ${{ steps.revision.outputs.sha }}
+          persist-credentials: false
+      - name: Record this runner's EKS endpoint address
+        if: inputs.workload == 'eks-create-vpc'
+        run: curl -4fsS --retry 3 https://checkip.amazonaws.com > "$RUNNER_TEMP/runtime-ip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: inputs.workload == 'eks-create-vpc'
+        with:
+          name: eks-runtime-ip-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/runtime-ip
+          retention-days: 1
+      - name: Wait for the EKS provision job before obtaining runtime credentials
+        if: inputs.workload == 'eks-create-vpc'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/fleet-eks.sh wait-provision
       - name: Run as the runtime role, check what it cannot do, and report
         env:
           LEASE_API: ${{ secrets.FLEET_API_URL }}
           API_ROLE: ${{ secrets.FLEET_API_RUNTIME_ROLE_ARN }}
           LEASE_ID: ${{ inputs.lease_id }}
+          WORKLOAD: ${{ inputs.workload }}
         run: |
           set -euo pipefail
 
@@ -111,6 +146,7 @@ jobs:
           FAILED=0
           assume api "$API_ROLE" "runtime-api-${GITHUB_RUN_ID}"
           issue ci runtime
+          if [[ $WORKLOAD == eks-create-vpc ]]; then exit 0; fi
 
           echo "== credentials for another phase are refused"
           api issue-credentials "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, phase:"cleanup"}')"; refuse 403 "$CODE" "issue-credentials for cleanup from the runtime workflow"
@@ -138,3 +174,11 @@ jobs:
           RESULT=success; [ "$FAILED" = 0 ] || RESULT=failure
           api report "$(jq -n --arg l "$LEASE_ID" --arg r "$RESULT" '{leaseId:$l, test:"smoke", phase:"runtime", result:$r}')"; expect 200 "$CODE" "report"
           [ "$FAILED" = 0 ]
+
+      - name: EKS Create-VPC runtime
+        if: inputs.workload == 'eks-create-vpc'
+        env:
+          AWS_PROFILE: ci
+          AWS_REGION: us-east-1
+          LEASE_ID: ${{ inputs.lease_id }}
+        run: bash .github/scripts/fleet-eks.sh runtime

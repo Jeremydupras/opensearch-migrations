@@ -3,6 +3,9 @@ name: AWS CI provision
 on:
   workflow_call:
     inputs:
+      workload:
+        type: string
+        default: smoke-test
       lease_id:
         type: string
         required: true
@@ -15,16 +18,34 @@ permissions: {}
 jobs:
   provision:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.workload == 'eks-create-vpc' && 65 || 30 }}
     environment: ${{ inputs.environment }}
     permissions:
       id-token: write
+      contents: read
+      actions: read
     steps:
+      - name: Identify the trusted reusable workflow revision
+        if: inputs.workload == 'eks-create-vpc'
+        id: revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=osm-ci-fleet" | jq -er .value)
+          sha=$(jq -Rer 'split(".")[1] | gsub("-";"+") | gsub("_";"/") | @base64d | fromjson | .job_workflow_sha' <<< "$token")
+          [[ $sha =~ ^[a-f0-9]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.workload == 'eks-create-vpc'
+        with:
+          ref: ${{ steps.revision.outputs.sha }}
+          persist-credentials: false
       - name: Deploy a small stack as the provisioning role, and record it in the manifest
         env:
           LEASE_API: ${{ secrets.FLEET_API_URL }}
           API_ROLE: ${{ secrets.FLEET_API_TRUSTED_ROLE_ARN }}
           LEASE_ID: ${{ inputs.lease_id }}
+          WORKLOAD: ${{ inputs.workload }}
         run: |
           set -euo pipefail
 
@@ -110,6 +131,7 @@ jobs:
           FAILED=0
           assume api "$API_ROLE" "provision-api-${GITHUB_RUN_ID}"
           issue ci provision
+          if [[ $WORKLOAD == eks-create-vpc ]]; then exit 0; fi
 
           echo "== credentials for another phase are refused"
           api issue-credentials "$(jq -n --arg l "$LEASE_ID" '{leaseId:$l, phase:"runtime"}')"; refuse 403 "$CODE" "issue-credentials for runtime from the provision workflow"
@@ -134,3 +156,12 @@ jobs:
           api put-manifest "$(jq -n --arg l "$LEASE_ID" --arg s "$STACK" --arg v "$VPC" '{leaseId:$l, manifest:{stack:$s, vpcId:$v}}')"
           expect 200 "$CODE" "put-manifest"
           [ "$FAILED" = 0 ]
+
+      - name: EKS Create-VPC provision
+        if: inputs.workload == 'eks-create-vpc'
+        env:
+          AWS_PROFILE: ci
+          AWS_REGION: us-east-1
+          LEASE_ID: ${{ inputs.lease_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/fleet-eks.sh provision

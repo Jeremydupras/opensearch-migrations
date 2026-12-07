@@ -1,0 +1,63 @@
+# The runtime check can read the console pod and execute the Jenkins version check.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: fleet-console-version
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ['']
+        apiVersions: [v1]
+        operations: [CONNECT]
+        resources: [pods/exec]
+  matchConditions:
+    - name: runtime
+      expression: "'fleet-console-version' in request.userInfo.groups"
+  validations:
+    - expression: >-
+        request.namespace == 'ma' && request.name == 'migration-console-0' && object.container == 'console' &&
+        object.command == ['/bin/bash', '-lc', 'console --version'] &&
+        (!has(object.stdin) || !object.stdin) && (!has(object.tty) || !object.tty)
+      message: Only the Migration Assistant version check is permitted
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: fleet-console-version
+spec:
+  policyName: fleet-console-version
+  validationActions: [Deny]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fleet-console-version
+  namespace: ma
+rules:
+  - apiGroups: ['']
+    resources: [pods]
+    resourceNames: [migration-console-0]
+    verbs: [get, list, watch]
+  - apiGroups: ['']
+    resources: [pods/log]
+    resourceNames: [migration-console-0]
+    verbs: [get]
+  - apiGroups: ['']
+    resources: [pods/exec]
+    resourceNames: [migration-console-0]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fleet-console-version
+  namespace: ma
+subjects:
+  - kind: Group
+    name: fleet-console-version
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: fleet-console-version
+  apiGroup: rbac.authorization.k8s.io
