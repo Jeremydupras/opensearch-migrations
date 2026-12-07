@@ -27,7 +27,9 @@ diagnostics() {
     set +e
     echo "::group::EKS ${1} failure diagnostics (exit $status)"
     if [[ $1 != runtime ]]; then stack_events; fi
-    if [[ -s $work/command.log ]]; then python3 "$logs" < "$work/command.log"; fi
+    if [[ -s $work/command.log ]]; then
+      if [[ $1 == runtime ]]; then python3 "$logs" --test-output < "$work/command.log"; else python3 "$logs" < "$work/command.log"; fi
+    fi
     if [[ -s ${KUBECONFIG:-/dev/null} ]]; then
       kubectl --request-timeout=10s get pod -n ma migration-console-0 -o json 2>/dev/null |
         jq -r '[.status.phase, (.status.containerStatuses[]? | [.name, (.state|keys[0]), (.state.waiting.reason // .state.terminated.reason // ""), .restartCount] | @tsv)] | .[]'
@@ -114,8 +116,8 @@ runtime() {
   echo 'Waiting for Migration Assistant console readiness'
   kubectl wait --namespace ma --for=condition=ready pod/migration-console-0 --timeout=600s > "$work/command.log" 2>&1
   echo 'Executing the Jenkins console version assertion'
-  kubectl exec -n ma migration-console-0 -c console -- /bin/bash -lc 'console --version' > "$work/command.log" 2>&1
-  python3 "$logs" < "$work/command.log"
+  kubectl exec -n ma migration-console-0 -c console -- /bin/bash -lc 'console --version' >> "$work/command.log" 2>&1
+  python3 "$logs" --test-output < "$work/command.log"
 }
 
 case "$1" in
