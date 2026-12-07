@@ -11,6 +11,8 @@ diagnostic = re.compile(r'(?i)\b(?:error|failed|failure|warning|exception|timed 
 identifiers = re.compile(r'arn:(?:aws[a-z-]*):[^\s,;)\]]+|https?://[^\s,;)\]]+|\b\d{12}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[\w.+-]+@[\w.-]+\.\w+\b|[A-Za-z0-9+/=_-]{36,}')
 ansi = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 
+denied_action = re.compile(r'not authorized to perform:\s*([a-z0-9-]+:[A-Za-z0-9*]+)', re.IGNORECASE)
+
 def public_lines(source):
     lines = deque(maxlen=100)
     private_block = False
@@ -22,10 +24,14 @@ def public_lines(source):
             if '-----END ' in line:
                 private_block = False
             continue
+        action = denied_action.search(line)
+        if action and not line.startswith('::'):
+            scope = ' by a service control policy' if 'service control policy' in line.lower() else ''
+            line = f'Access denied{scope} for {action.group(1)}'
         if (not line or len(line) > 2000 or sensitive.search(line) or not diagnostic.search(line)
-                or line[0] in '+{[<' or '::' in line or any(ord(c) < 32 and c != '\t' for c in line)):
+                or line[0] in '+{[<' or line.startswith('::') or any(ord(c) < 32 and c != '\t' for c in line)):
             continue
-        message = identifiers.sub('[redacted]', line)[:400]
+        message = identifiers.sub('[redacted]', line).replace('::', ': :')[:400]
         if not lines or lines[-1] != message:
             lines.append(message)
     return lines
