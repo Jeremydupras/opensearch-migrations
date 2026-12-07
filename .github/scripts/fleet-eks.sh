@@ -2,7 +2,8 @@
 set -euo pipefail
 
 stage="f${GITHUB_RUN_ID}a${GITHUB_RUN_ATTEMPT}"
-stack="fleet-eks-${stage}"
+# CloudFormation uses the stack name as a prefix for generated IAM role names.
+stack="osm-eks-${stage}"
 region=us-east-1
 cluster="migration-eks-cluster-${stage}-${region}"
 release=3.4.2
@@ -78,11 +79,18 @@ cluster, = [r['Properties'] for r in template['Resources'].values() if r['Type']
 network = cluster['ResourcesVpcConfig']
 assert network['EndpointPrivateAccess'] and network['EndpointPublicAccess']
 network['PublicAccessCidrs'] = sorted({f'{ip}/32' for ip in addresses})
+# EKS pod credentials get the same runtime ceiling as GitHub test code.
+tiers = {'pods.eks.amazonaws.com': 'runtime', 'eks.amazonaws.com': 'service', 'ec2.amazonaws.com': 'service', 'es.amazonaws.com': 'service'}
+for resource in template['Resources'].values():
+    if resource['Type'] == 'AWS::IAM::Role':
+        properties = resource['Properties']
+        trust, = properties['AssumeRolePolicyDocument']['Statement']
+        properties.setdefault('Tags', []).append({'Key': 'ci-tier', 'Value': tiers[trust['Principal']['Service']]})
 (root / 'test.json').write_text(json.dumps(template, separators=(',', ':')))
 PY
   echo 'Deploying the pinned Create-VPC solution template'
   aws cloudformation deploy --template-file "$work/test.json" --stack-name "$stack" --capabilities CAPABILITY_NAMED_IAM \
-    --parameter-overrides "Stage=$stage" --tags ci-tier=service "fleet-lease-id=$LEASE_ID" > "$work/command.log" 2>&1
+    --parameter-overrides "Stage=$stage" --tags "fleet-lease-id=$LEASE_ID" > "$work/command.log" 2>&1
   echo 'Installing Migration Assistant from the release'
   bash "$work/bootstrap.sh" --skip-cfn-deploy --stage "$stage" --region "$region" --skip-console-exec --use-general-node-pool \
     --version "$release" --eks-access-principal-arn "arn:aws:iam::$account:role/ci-GHA-CFN-provision" > "$work/command.log" 2>&1
