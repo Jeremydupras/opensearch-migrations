@@ -68,7 +68,7 @@ c86e9921534c8b3950a2180b5d6d18a775abca31893968604b3d0826fc7d8dc4  upstream.json
 14bc3a942661e8ebf9832527c50a89aa147923cb865c4aaebe55455cc8cc12dd  bootstrap.sh
 CHECKSUMS
   )
-  python3 - "$work" "$endpoint_ip" <<'PY'
+  python3 - "$work" "$endpoint_ip" "$stage" <<'PY'
 import ipaddress, json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 addresses = [ipaddress.IPv4Address(ip.strip()) for ip in [sys.argv[2], (root / 'runtime-ip').read_text()]]
@@ -85,7 +85,12 @@ for resource in template['Resources'].values():
     if resource['Type'] == 'AWS::IAM::Role':
         properties = resource['Properties']
         trust, = properties['AssumeRolePolicyDocument']['Statement']
-        properties.setdefault('Tags', []).append({'Key': 'ci-tier', 'Value': tiers[trust['Principal']['Service']]})
+        service = trust['Principal']['Service']
+        properties.setdefault('Tags', []).append({'Key': 'ci-tier', 'Value': tiers[service]})
+        generated = {'eks.amazonaws.com': 'control', 'ec2.amazonaws.com': 'node'}
+        if service in generated:
+            assert 'RoleName' not in properties
+            properties['RoleName'] = f'osm-eks-{sys.argv[3]}-{generated[service]}'
 (root / 'test.json').write_text(json.dumps(template, separators=(',', ':')))
 PY
   echo 'Deploying the pinned Create-VPC solution template'
