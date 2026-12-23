@@ -1,0 +1,38 @@
+name: AWS fleet setup smoke test
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  authorize:
+    if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/aws-ci-authorize.yml
+
+  request-lease:
+    needs: authorize
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/aws-ci-request-lease.yml
+    with:
+      test_sha: ${{ needs.authorize.outputs.test_sha }}
+
+  runtime:
+    needs: request-lease
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/aws-ci-runtime.yml
+    with:
+      lease: ${{ needs.request-lease.outputs.lease }}
+
+  release:
+    needs: [request-lease, runtime]
+    if: always() && needs.request-lease.result == 'success' && needs.request-lease.outputs.lease != ''
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/aws-ci-release.yml
+    with:
+      lease_id: ${{ fromJSON(needs.request-lease.outputs.lease).lease_id }}
