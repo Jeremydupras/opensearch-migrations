@@ -1,0 +1,79 @@
+name: Check a fleet runtime session
+on:
+  workflow_call:
+    inputs:
+      lease:
+        description: Lease returned by the fleet allocator
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  check-runtime:
+    environment: migrations-ci-pool-1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      id-token: write
+    steps:
+      - name: Obtain credentials for this lease
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          FLEET_API: ${{ vars.FLEET_LEASE_API_URL }}
+          LEASE: ${{ inputs.lease }}
+        with:
+          script: |
+            const lease = JSON.parse(process.env.LEASE);
+            if (lease.environment !== 'migrations-ci-pool-1' || !/^L[0-9]{16}$/.test(lease.lease_id) ||
+                !/^[0-9]{12}$/.test(lease.account_id)) {
+              throw new Error('Expected a Pool-1 lease from the allocator');
+            }
+            const base = new URL(process.env.FLEET_API);
+            if (!/^https:\/\/[a-z0-9]+\.execute-api\.us-east-1\.amazonaws\.com\/?$/.test(base.href)) {
+              throw new Error('FLEET_LEASE_API_URL must be the control stack HTTP API endpoint');
+            }
+            const oidc = await core.getIDToken('osm-ci-fleet');
+            const reply = await fetch(new URL('/credentials', base), {
+              method: 'POST',
+              headers: { Authorization: 'Bearer ' + oidc, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ lease_id: lease.lease_id }),
+              redirect: 'error',
+              signal: AbortSignal.timeout(25_000),
+            });
+            if (!reply.ok) throw new Error('Credential request returned HTTP ' + reply.status);
+            const { AccessKeyId, SecretAccessKey, SessionToken } = await reply.json();
+            const credentials = {
+              AWS_ACCESS_KEY_ID: AccessKeyId,
+              AWS_SECRET_ACCESS_KEY: SecretAccessKey,
+              AWS_SESSION_TOKEN: SessionToken,
+            };
+            for (const [name, value] of Object.entries(credentials)) {
+              if (typeof value !== 'string' || !value) throw new Error('Incomplete broker credentials');
+              core.setSecret(value);
+              core.exportVariable(name, value);
+            }
+      - name: Verify the runtime role and pull the pilot image
+        shell: bash
+        env:
+          AWS_REGION: us-east-1
+          ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
+          LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
+          CACHE_REGISTRY: ${{ vars.FLEET_IMAGE_CACHE_REGISTRY }}
+        run: |
+          set -euo pipefail
+          caller=$(aws sts get-caller-identity --query Arn --output text)
+          [[ "$caller" == "arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-runtime/${LEASE_ID}-runtime-"* ]] || {
+            echo 'Unexpected AWS role or lease session'; exit 1;
+          }
+          [[ "$CACHE_REGISTRY" =~ ^[0-9]{12}\.dkr\.ecr\.us-east-1\.amazonaws\.com$ ]] || {
+            echo 'Expected the shared ECR registry in us-east-1'; exit 1;
+          }
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$CACHE_REGISTRY" >/dev/null
+          image="$CACHE_REGISTRY/ecr-public/aws-observability/aws-otel-collector:v0.49.0"
+          docker pull --quiet "$image" >/dev/null
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
+          echo "Verified leased runtime role and pulled aws-otel-collector:v0.49.0 at ${digest##*@}."

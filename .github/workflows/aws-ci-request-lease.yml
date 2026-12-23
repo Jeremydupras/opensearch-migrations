@@ -1,0 +1,61 @@
+name: Request an AWS fleet lease
+on:
+  workflow_call:
+    inputs:
+      test_sha:
+        description: Test commit selected by the authorization job
+        required: true
+        type: string
+    outputs:
+      lease:
+        description: JSON containing the lease ID, account ID, environment and hard expiry
+        value: ${{ jobs.request.outputs.lease }}
+
+permissions: {}
+
+jobs:
+  request:
+    environment: migrations-ci-request-lease
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    permissions:
+      id-token: write
+    outputs:
+      lease: ${{ steps.allocate.outputs.result }}
+    steps:
+      - id: allocate
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          FLEET_API: ${{ vars.FLEET_LEASE_API_URL }}
+          TEST_SHA: ${{ inputs.test_sha }}
+        with:
+          script: |
+            const base = new URL(process.env.FLEET_API);
+            if (!/^https:\/\/[a-z0-9]+\.execute-api\.us-east-1\.amazonaws\.com\/?$/.test(base.href)) {
+              throw new Error('FLEET_LEASE_API_URL must be the control stack HTTP API endpoint');
+            }
+            const endpoint = new URL('/request-lease', base);
+            const body = JSON.stringify({ profile: 'eks-cfn-create-vpc', test_sha: process.env.TEST_SHA });
+            const deadline = Date.now() + 20 * 60_000;
+            while (Date.now() < deadline) {
+              const oidc = await core.getIDToken('osm-ci-fleet');
+              const response = await fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                  Authorization: 'Bearer ' + oidc,
+                  'Content-Type': 'application/json',
+                },
+                body,
+                redirect: 'error',
+                signal: AbortSignal.timeout(25_000),
+              });
+              if (response.ok) {
+                const { lease_id, account_id, environment, hard_expiry } = await response.json();
+                return { lease_id, account_id, environment, hard_expiry };
+              }
+              if (![429, 503].includes(response.status)) {
+                throw new Error('Lease request returned HTTP ' + response.status);
+              }
+              await new Promise(resolve => setTimeout(resolve, 30_000));
+            }
+            throw new Error('Lease request timed out after 20 minutes');
