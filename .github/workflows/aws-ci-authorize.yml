@@ -1,0 +1,33 @@
+name: Authorize AWS fleet tests
+on:
+  workflow_call:
+    outputs:
+      test_sha:
+        description: Immutable revision selected from the authorized GitHub event
+        value: ${{ jobs.authorize.outputs.test_sha }}
+
+permissions: {}
+
+jobs:
+  authorize:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      test_sha: ${{ steps.revision.outputs.test_sha }}
+    steps:
+      - name: Read the authorizer and current maintainer roster from the trusted branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/gha-CIfleet
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            MAINTAINERS.md
+          sparse-checkout-cone-mode: false
+      - id: revision
+        name: Authorize this run and select its test commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/authorize-fleet-run.py

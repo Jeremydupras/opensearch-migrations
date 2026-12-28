@@ -1,0 +1,50 @@
+name: Release an AWS fleet lease
+on:
+  workflow_call:
+    inputs:
+      lease_id:
+        description: Lease returned by the request job
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  release:
+    environment: migrations-ci-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          FLEET_API: ${{ vars.FLEET_LEASE_API_URL }}
+          LEASE_ID: ${{ inputs.lease_id }}
+        with:
+          script: |
+            const base = new URL(process.env.FLEET_API);
+            if (!/^https:\/\/[a-z0-9]+\.execute-api\.us-east-1\.amazonaws\.com\/?$/.test(base.href)) {
+              throw new Error('FLEET_LEASE_API_URL must be the control stack HTTP API endpoint');
+            }
+            const endpoint = new URL('/release', base);
+            const oidc = await core.getIDToken('osm-ci-fleet');
+            for (let attempt = 1; attempt <= 3; attempt++) {
+              let reply;
+              try {
+                reply = await fetch(endpoint, {
+                  method: 'POST',
+                  headers: { Authorization: 'Bearer ' + oidc, 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ lease_id: process.env.LEASE_ID }),
+                  redirect: 'error',
+                  signal: AbortSignal.timeout(25_000),
+                });
+              } catch (error) {
+                if (attempt === 3) throw error;
+              }
+              if (reply?.ok) return;
+              if (reply && (reply.status < 500 || attempt === 3)) {
+                throw new Error('Lease release returned HTTP ' + reply.status);
+              }
+              await new Promise(resolve => setTimeout(resolve, 5_000));
+            }
