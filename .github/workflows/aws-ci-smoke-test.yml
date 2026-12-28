@@ -23,13 +23,39 @@ jobs:
   runtime:
     needs: request-lease
     permissions:
+      actions: read
       id-token: write
     uses: ./.github/workflows/aws-ci-runtime.yml
     with:
       lease: ${{ needs.request-lease.outputs.lease }}
 
+  wait-for-runtime:
+    needs: request-lease
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for the runtime job to finish its pre-release ECR check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MARKER: runtime-ready-${{ github.run_attempt }}-${{ fromJSON(needs.request-lease.outputs.lease).lease_id }}
+        run: |
+          set -euo pipefail
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          while (( SECONDS < 480 )); do
+            count=$(gh api "$run/artifacts?name=$MARKER" --jq '[.artifacts[] | select(.expired == false)] | length')
+            if [[ "$count" == 1 ]]; then exit 0; fi
+            status=$(gh api "$run/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "runtime / check-runtime") | .status')
+            if [[ "$status" == completed ]]; then break; fi
+            sleep 10
+          done
+          echo "::error::Runtime did not signal a successful pre-release ECR check"
+          exit 1
+
   release:
-    needs: [request-lease, runtime]
+    needs: [request-lease, wait-for-runtime]
     if: always() && needs.request-lease.result == 'success' && needs.request-lease.outputs.lease != ''
     permissions:
       id-token: write
