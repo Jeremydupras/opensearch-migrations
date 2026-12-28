@@ -1,0 +1,58 @@
+name: Get Pool-1 lease credentials
+description: Exchange the calling job's GitHub token for a scoped fleet session
+inputs:
+  lease:
+    description: Lease returned by the allocator
+    required: true
+  api-url:
+    description: Fleet HTTP API endpoint
+    required: true
+outputs:
+  AWS_ACCESS_KEY_ID:
+    description: Temporary access key ID
+    value: ${{ steps.exchange.outputs.AWS_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY:
+    description: Temporary secret access key
+    value: ${{ steps.exchange.outputs.AWS_SECRET_ACCESS_KEY }}
+  AWS_SESSION_TOKEN:
+    description: Temporary session token
+    value: ${{ steps.exchange.outputs.AWS_SESSION_TOKEN }}
+runs:
+  using: composite
+  steps:
+    - id: exchange
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+      env:
+        FLEET_API: ${{ inputs.api-url }}
+        LEASE: ${{ inputs.lease }}
+      with:
+        script: |
+          const lease = JSON.parse(process.env.LEASE);
+          if (lease.environment !== 'migrations-ci-pool-1' || !/^L[0-9]{16}$/.test(lease.lease_id) ||
+              !/^[0-9]{12}$/.test(lease.account_id)) {
+            throw new Error('Expected a Pool-1 lease from the allocator');
+          }
+          const base = new URL(process.env.FLEET_API);
+          if (!/^https:\/\/[a-z0-9]+\.execute-api\.us-east-1\.amazonaws\.com\/?$/.test(base.href)) {
+            throw new Error('FLEET_LEASE_API_URL must be the control stack HTTP API endpoint');
+          }
+          const oidc = await core.getIDToken('osm-ci-fleet');
+          const reply = await fetch(new URL('/credentials', base), {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + oidc, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ lease_id: lease.lease_id }),
+            redirect: 'error',
+            signal: AbortSignal.timeout(25_000),
+          });
+          if (!reply.ok) throw new Error('Credential request returned HTTP ' + reply.status);
+          const { AccessKeyId, SecretAccessKey, SessionToken } = await reply.json();
+          const credentials = {
+            AWS_ACCESS_KEY_ID: AccessKeyId,
+            AWS_SECRET_ACCESS_KEY: SecretAccessKey,
+            AWS_SESSION_TOKEN: SessionToken,
+          };
+          for (const [name, value] of Object.entries(credentials)) {
+            if (typeof value !== 'string' || !value) throw new Error('Incomplete broker credentials');
+            core.setSecret(value);
+            core.setOutput(name, value);
+          }

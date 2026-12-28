@@ -1,6 +1,15 @@
 name: AWS fleet setup smoke test
 on:
   workflow_dispatch:
+    inputs:
+      pilot:
+        description: Pilot to run on the leased account
+        type: choice
+        required: true
+        default: create-vpc-plan
+        options:
+          - create-vpc-plan
+          - session-cutoff
 
 permissions: {}
 
@@ -20,16 +29,29 @@ jobs:
     with:
       test_sha: ${{ needs.authorize.outputs.test_sha }}
 
+  provision:
+    if: inputs.pilot == 'create-vpc-plan'
+    needs: request-lease
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/aws-ci-provision.yml
+    with:
+      lease: ${{ needs.request-lease.outputs.lease }}
+
   runtime:
+    if: inputs.pilot == 'session-cutoff'
     needs: request-lease
     permissions:
       actions: read
+      contents: read
       id-token: write
     uses: ./.github/workflows/aws-ci-runtime.yml
     with:
       lease: ${{ needs.request-lease.outputs.lease }}
 
   wait-for-runtime:
+    if: inputs.pilot == 'session-cutoff'
     needs: request-lease
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -55,7 +77,7 @@ jobs:
           exit 1
 
   release:
-    needs: [request-lease, wait-for-runtime]
+    needs: [request-lease, provision, wait-for-runtime]
     if: always() && needs.request-lease.result == 'success' && needs.request-lease.outputs.lease != ''
     permissions:
       id-token: write

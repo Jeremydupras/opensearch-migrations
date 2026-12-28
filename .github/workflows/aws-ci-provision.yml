@@ -1,0 +1,64 @@
+name: Plan the Create-VPC deployment
+on:
+  workflow_call:
+    inputs:
+      lease:
+        description: Lease returned by the allocator
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  provision:
+    if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+    environment: migrations-ci-pool-1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download the published Create-VPC template
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          url=https://github.com/opensearch-project/opensearch-migrations/releases/download/3.4.2
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 2 "$url/Migration-Assistant-Infra-Create-VPC-eks.template.json" --output create-vpc.json
+          echo 'c86e9921534c8b3950a2180b5d6d18a775abca31893968604b3d0826fc7d8dc4  create-vpc.json' | sha256sum --check
+      - name: Check out the lease action from the pilot revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/actions/fleet-lease-credentials/
+      - name: Obtain credentials for this lease
+        id: session
+        uses: ./.github/actions/fleet-lease-credentials
+        with:
+          lease: ${{ inputs.lease }}
+          api-url: ${{ vars.FLEET_LEASE_API_URL }}
+      - name: Create the lease's CloudFormation change set
+        shell: bash
+        env:
+          AWS_REGION: us-east-1
+          AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
+          ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
+          LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
+        run: |
+          set -euo pipefail
+          caller=$(aws sts get-caller-identity --query Arn --output text)
+          [[ "$caller" == "arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-GHA-CFN-provision/${LEASE_ID}-provision-"* ]] || {
+            echo "::error::Unexpected AWS account or provision role session"; exit 1;
+          }
+          aws cloudformation deploy --region "$AWS_REGION" \
+            --template-file "$RUNNER_TEMP/create-vpc.json" \
+            --stack-name "MA-ekscvpc-${LEASE_ID}-${AWS_REGION}" \
+            --parameter-overrides "Stage=${LEASE_ID#L}" AvailabilityZoneCount=3 \
+            --tags "fleet-lease-id=${LEASE_ID}" \
+            --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM \
+            --no-execute-changeset
