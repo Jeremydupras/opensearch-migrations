@@ -13,11 +13,13 @@ jobs:
   check-runtime:
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 20
     permissions:
+      actions: read
       id-token: write
     steps:
       - name: Obtain credentials for this lease
+        id: session
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           FLEET_API: ${{ vars.FLEET_LEASE_API_URL }}
@@ -51,11 +53,14 @@ jobs:
             for (const [name, value] of Object.entries(credentials)) {
               if (typeof value !== 'string' || !value) throw new Error('Incomplete broker credentials');
               core.setSecret(value);
-              core.exportVariable(name, value);
+              core.setOutput(name, value);
             }
       - name: Verify the runtime role and pull the pilot image
         shell: bash
         env:
+          AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
           AWS_REGION: us-east-1
           ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
           LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
@@ -77,3 +82,53 @@ jobs:
           docker pull --quiet "$image" >/dev/null
           digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
           echo "Verified leased runtime role and pulled aws-otel-collector:v0.49.0 at ${digest##*@}."
+          # get-login-password called ECR GetAuthorizationToken with this session.
+          touch "$RUNNER_TEMP/runtime-ready"
+      - name: Signal that the original session is ready for release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: runtime-ready-${{ github.run_attempt }}-${{ fromJSON(inputs.lease).lease_id }}
+          path: ${{ runner.temp }}/runtime-ready
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for the release job in this run attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
+          while (( SECONDS < 360 )); do
+            conclusion=$(gh api "$jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "release / release") | .conclusion // empty')
+            case "$conclusion" in
+              success) exit 0 ;;
+              "") sleep 10 ;;
+              *) echo "::error::Release concluded with $conclusion"; exit 1 ;;
+            esac
+          done
+          echo "::error::Timed out waiting for release"
+          exit 1
+      - name: Verify the SCP denies the original session access to ECR
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
+          AWS_REGION: us-east-1
+          AWS_MAX_ATTEMPTS: '1'
+          LC_ALL: C
+        run: |
+          set -euo pipefail
+          while (( SECONDS < 300 )); do
+            if message=$(aws ecr get-authorization-token --query 'length(authorizationData)' --output text 2>&1); then
+              sleep 10
+            elif [[ "$message" =~ \((AccessDenied|AccessDeniedException)\) && "$message" == *"explicit deny in a service control policy"* ]]; then
+              echo "ECR denied the released runtime session under the service control policy."
+              exit 0
+            else
+              echo "::error::ECR failed without confirming an explicit service control policy denial"
+              exit 1
+            fi
+          done
+          echo "::error::The released runtime session could still call ECR after five minutes"
+          exit 1
