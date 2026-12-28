@@ -9,6 +9,7 @@ on:
         default: create-vpc-plan
         options:
           - create-vpc-plan
+          - create-vpc-execute
           - session-cutoff
 
 permissions: {}
@@ -30,7 +31,7 @@ jobs:
       test_sha: ${{ needs.authorize.outputs.test_sha }}
 
   provision:
-    if: inputs.pilot == 'create-vpc-plan'
+    if: inputs.pilot == 'create-vpc-plan' || inputs.pilot == 'create-vpc-execute'
     needs: request-lease
     permissions:
       contents: read
@@ -38,6 +39,7 @@ jobs:
     uses: ./.github/workflows/aws-ci-provision.yml
     with:
       lease: ${{ needs.request-lease.outputs.lease }}
+      execute: ${{ inputs.pilot == 'create-vpc-execute' }}
 
   runtime:
     if: inputs.pilot == 'session-cutoff'

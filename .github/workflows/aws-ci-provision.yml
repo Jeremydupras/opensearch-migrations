@@ -1,4 +1,4 @@
-name: Plan the Create-VPC deployment
+name: Provision the Create-VPC deployment
 on:
   workflow_call:
     inputs:
@@ -6,6 +6,10 @@ on:
         description: Lease returned by the allocator
         type: string
         required: true
+      execute:
+        description: Execute the change set and wait for CloudFormation
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -14,7 +18,7 @@ jobs:
     if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: ${{ inputs.execute && 55 || 12 }}
     permissions:
       contents: read
       id-token: write
@@ -40,10 +44,11 @@ jobs:
         with:
           lease: ${{ inputs.lease }}
           api-url: ${{ vars.FLEET_LEASE_API_URL }}
-      - name: Create the lease's CloudFormation change set
+      - name: Run the selected CloudFormation deployment mode
         shell: bash
         env:
           AWS_REGION: us-east-1
+          EXECUTE_CHANGE_SET: ${{ inputs.execute }}
           AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
           AWS_SESSION_TOKEN: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
@@ -55,10 +60,15 @@ jobs:
           [[ "$caller" == "arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-GHA-CFN-provision/${LEASE_ID}-provision-"* ]] || {
             echo "::error::Unexpected AWS account or provision role session"; exit 1;
           }
-          aws cloudformation deploy --region "$AWS_REGION" \
-            --template-file "$RUNNER_TEMP/create-vpc.json" \
-            --stack-name "MA-ekscvpc-${LEASE_ID}-${AWS_REGION}" \
-            --parameter-overrides "Stage=${LEASE_ID#L}" AvailabilityZoneCount=3 \
-            --tags "fleet-lease-id=${LEASE_ID}" \
-            --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM \
-            --no-execute-changeset
+          deploy_args=(
+            --region "$AWS_REGION"
+            --template-file "$RUNNER_TEMP/create-vpc.json"
+            --stack-name "MA-ekscvpc-${LEASE_ID}-${AWS_REGION}"
+            --parameter-overrides "Stage=${LEASE_ID#L}" AvailabilityZoneCount=3
+            --tags "fleet-lease-id=${LEASE_ID}"
+            --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM
+          )
+          if [[ "$EXECUTE_CHANGE_SET" != true ]]; then
+            deploy_args+=(--no-execute-changeset)
+          fi
+          aws cloudformation deploy "${deploy_args[@]}"
