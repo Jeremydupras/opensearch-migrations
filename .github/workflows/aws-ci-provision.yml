@@ -65,7 +65,7 @@ jobs:
             --template-file "$RUNNER_TEMP/create-vpc.json"
             --stack-name "MA-ekscvpc-${LEASE_ID}-${AWS_REGION}"
             --parameter-overrides "Stage=${LEASE_ID#L}" AvailabilityZoneCount=3
-            --tags "fleet-lease-id=${LEASE_ID}"
+            --tags "fleet-lease-id=${LEASE_ID}" "fleet-stage=${LEASE_ID#L}"
             --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM
           )
           if [[ "$EXECUTE_CHANGE_SET" != true ]]; then
