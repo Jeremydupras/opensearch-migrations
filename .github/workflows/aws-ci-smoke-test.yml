@@ -52,6 +52,18 @@ jobs:
     with:
       lease: ${{ needs.request-lease.outputs.lease }}
 
+  check-deployment:
+    if: inputs.pilot == 'create-vpc-execute'
+    needs: [request-lease, provision]
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/aws-ci-runtime.yml
+    with:
+      lease: ${{ needs.request-lease.outputs.lease }}
+      check_deployment: true
+
   wait-for-runtime:
     if: inputs.pilot == 'session-cutoff'
     needs: request-lease
@@ -79,7 +91,7 @@ jobs:
           exit 1
 
   release:
-    needs: [request-lease, provision, wait-for-runtime]
+    needs: [request-lease, provision, check-deployment, wait-for-runtime]
     if: always() && needs.request-lease.result == 'success' && needs.request-lease.outputs.lease != ''
     permissions:
       id-token: write
