@@ -6,6 +6,10 @@ on:
         description: Lease returned by the fleet allocator
         required: true
         type: string
+      check_deployment:
+        description: Check the provisioned stack and cluster before releasing the lease
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -62,7 +66,32 @@ jobs:
           echo "Verified leased runtime role and pulled aws-otel-collector:v0.49.0 at ${digest##*@}."
           # get-login-password called ECR GetAuthorizationToken with this session.
           touch "$RUNNER_TEMP/runtime-ready"
+      - name: Check the leased Create-VPC stack and EKS cluster
+        if: inputs.check_deployment
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
+          AWS_REGION: us-east-1
+          ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
+          LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
+        run: |
+          set -euo pipefail
+          stack="MA-ekscvpc-${LEASE_ID}-${AWS_REGION}"
+          cluster="migration-eks-cluster-${LEASE_ID#L}-${AWS_REGION}"
+          aws cloudformation describe-stacks --stack-name "$stack" --output json |
+            jq -e --arg stack "$stack" --arg lease "$LEASE_ID" '
+              (.Stacks | length) == 1 and (.Stacks[0] |
+                .StackName == $stack and .StackStatus == "CREATE_COMPLETE" and
+                any(.Tags[]; .Key == "fleet-lease-id" and .Value == $lease))' >/dev/null
+          aws eks describe-cluster --name "$cluster" --output json |
+            jq -e --arg arn "arn:aws:eks:${AWS_REGION}:${ACCOUNT_ID}:cluster/$cluster" --arg stack "$stack" '
+              .cluster | .arn == $arn and .status == "ACTIVE" and
+              .tags["aws:cloudformation:stack-name"] == $stack' >/dev/null
+          echo "Runtime confirmed stack $stack and active cluster $cluster."
       - name: Signal that the original session is ready for release
+        if: ${{ !inputs.check_deployment }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: runtime-ready-${{ github.run_attempt }}-${{ fromJSON(inputs.lease).lease_id }}
@@ -70,6 +99,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Wait for the release job in this run attempt
+        if: ${{ !inputs.check_deployment }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -87,6 +117,7 @@ jobs:
           echo "::error::Timed out waiting for release"
           exit 1
       - name: Verify the SCP denies the original session access to ECR
+        if: ${{ !inputs.check_deployment }}
         shell: bash
         env:
           AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
