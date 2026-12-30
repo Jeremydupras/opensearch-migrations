@@ -2,6 +2,9 @@ name: Clean up the leased Create-VPC deployment
 on:
   workflow_call:
     inputs:
+      console:
+        type: boolean
+        default: false
       lease:
         description: Lease returned by the allocator
         type: string
@@ -14,7 +17,7 @@ jobs:
     if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
@@ -25,18 +28,21 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout-cone-mode: false
-          sparse-checkout: /.github/actions/fleet-lease-credentials/
+          sparse-checkout: |
+            /.github/actions/fleet-lease-credentials/
+            /.github/scripts/fleet-console/
       - name: Obtain credentials for this lease
         id: session
         uses: ./.github/actions/fleet-lease-credentials
         with:
           lease: ${{ inputs.lease }}
           api-url: ${{ vars.FLEET_LEASE_API_URL }}
-      - name: Delete the leased stack and wait for CloudFormation
+      - name: Uninstall the deployment and delete the leased stack
         env:
           AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
           AWS_SESSION_TOKEN: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
+          CLEAN_CONSOLE: ${{ inputs.console }}
           AWS_REGION: us-east-1
           ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
           LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
@@ -45,5 +51,55 @@ jobs:
           caller=$(aws sts get-caller-identity --query Arn --output text)
           [[ "$caller" == "arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-GHA-CFN-cleanup/${LEASE_ID}-cleanup-"* ]] || { echo "::error::Unexpected fleet account, role or registry"; exit 1; }
           stack="MA-ekscvpc-${LEASE_ID}-$AWS_REGION"
+          if [[ "$CLEAN_CONSOLE" == true ]]; then
+            bash .github/scripts/fleet-console/cleanup.sh
+          fi
           aws cloudformation delete-stack --stack-name "$stack"
           aws cloudformation wait stack-delete-complete --stack-name "$stack"
+
+      - name: Verify user teardown before releasing the lease
+        if: ${{ !cancelled() && steps.session.outcome == 'success' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          FLEET_API: ${{ vars.FLEET_LEASE_API_URL }}
+          LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
+        with:
+          script: |
+            const base = new URL(process.env.FLEET_API);
+            if (!/^https:\/\/[a-z0-9]+\.execute-api\.us-east-1\.amazonaws\.com\/?$/.test(base.href)) {
+              throw new Error('Invalid lease API endpoint');
+            }
+            const lease = process.env.LEASE_ID;
+            const deadline = Date.now() + 5 * 60_000;
+            let last = 'Inventory is still pending';
+            while (Date.now() < deadline) {
+              const token = await core.getIDToken('osm-ci-fleet');
+              let reply;
+              try {
+                reply = await fetch(new URL('/verify-cleanup', base), {
+                  method: 'POST', redirect: 'error', signal: AbortSignal.timeout(25_000),
+                  headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+                  body: JSON.stringify({lease_id: lease}),
+                });
+              } catch { last = 'Inventory API unavailable'; }
+              if (reply?.ok) {
+                const result = await reply.json();
+                if (result.lease_id !== lease || !Array.isArray(result.remaining)) throw new Error('Invalid cleanup inventory');
+                if (result.status === 'clean' && result.remaining.length === 0) {
+                  await core.summary.addRaw('Verified user cleanup for ' + lease).write();
+                  return;
+                }
+                if (result.status !== 'pending') {
+                  last = [result.status, result.detail, ...result.remaining].filter(Boolean).join('\n');
+                  break;
+                }
+                last = 'Inventory is still pending';
+              } else if (reply) {
+                last = 'Inventory API returned HTTP ' + reply.status;
+                if (reply.status < 500 && reply.status !== 429) break;
+              }
+              await new Promise(resolve => setTimeout(resolve, 10_000));
+            }
+            const failure = 'User cleanup failed for ' + lease + '\n' + last;
+            await core.summary.addCodeBlock(failure).write();
+            core.setFailed(failure);

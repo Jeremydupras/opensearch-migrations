@@ -17,7 +17,10 @@ resources[installer] = {
       Version: '2012-10-17',
       Statement: [{
         Effect: 'Allow',
-        Principal: { AWS: sub('arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ci-GHA-CFN-provision') },
+        Principal: { AWS: [
+          sub('arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ci-GHA-CFN-provision'),
+          sub('arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ci-GHA-CFN-cleanup'),
+        ] },
         Action: 'sts:AssumeRole',
         Condition: { StringEquals: { 'aws:PrincipalTag/fleet-lease-id': sub('L${Stage}') } },
       }],

@@ -102,6 +102,7 @@ jobs:
       id-token: write
     uses: ./.github/workflows/aws-ci-cleanup.yml
     with:
+      console: ${{ inputs.pilot == 'create-vpc-console' }}
       lease: ${{ needs.request-lease.outputs.lease }}
 
   release:
