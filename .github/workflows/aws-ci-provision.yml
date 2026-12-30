@@ -2,6 +2,10 @@ name: Provision the Create-VPC deployment
 on:
   workflow_call:
     inputs:
+      console:
+        description: Run the Jenkins Create-VPC console milestone
+        type: boolean
+        default: false
       lease:
         description: Lease returned by the allocator
         type: string
@@ -37,13 +41,18 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout-cone-mode: false
-          sparse-checkout: /.github/actions/fleet-lease-credentials/
+          sparse-checkout: |
+            /.github/actions/fleet-lease-credentials/
+            /.github/scripts/fleet-console/
       - name: Obtain credentials for this lease
         id: session
         uses: ./.github/actions/fleet-lease-credentials
         with:
           lease: ${{ inputs.lease }}
           api-url: ${{ vars.FLEET_LEASE_API_URL }}
+      - name: Add the console access entry to the verified release
+        if: inputs.console
+        run: node .github/scripts/fleet-console/prepare-template.cjs "$RUNNER_TEMP/create-vpc.json"
       - name: Run the selected CloudFormation deployment mode
         shell: bash
         env:
@@ -72,3 +81,39 @@ jobs:
             deploy_args+=(--no-execute-changeset)
           fi
           aws cloudformation deploy "${deploy_args[@]}"
+
+  install-console:
+    if: inputs.execute && inputs.console
+    needs: provision
+    environment: migrations-ci-pool-1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the lease action from the pilot revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/fleet-lease-credentials/
+            /.github/scripts/fleet-console/
+      - name: Obtain credentials for this lease
+        id: session
+        uses: ./.github/actions/fleet-lease-credentials
+        with:
+          lease: ${{ inputs.lease }}
+          api-url: ${{ vars.FLEET_LEASE_API_URL }}
+      - name: Install the published Migration Assistant chart
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
+          AWS_REGION: us-east-1
+          ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
+          LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
+          CACHE_REGISTRY: ${{ vars.FLEET_IMAGE_CACHE_REGISTRY }}
+        run: bash .github/scripts/fleet-console/install.sh

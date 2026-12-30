@@ -1,0 +1,23 @@
+# This pilot exercises the console CLI. The chart's AWS data-plane roles are fenced.
+defaultBucketConfiguration:
+  create: false
+  deleteOnUninstall: false
+metrics:
+  cloudWatch:
+    enabled: false
+conditionalPackageInstalls:
+  ack-cloudwatch-controller: false
+  aws-privateca-issuer: false
+cluster:
+  useCustomKarpenterNodePool: false
+  dedicatedKarpenterNodePoolForMigrationConsole: false
+images:
+  captureProxy:
+    repository: public.ecr.aws/opensearchproject/opensearch-migrations-traffic-capture-proxy
+    tag: 3.4.2
+  trafficReplayer:
+    repository: public.ecr.aws/opensearchproject/opensearch-migrations-traffic-replayer
+    tag: 3.4.2
+  reindexFromSnapshot:
+    repository: public.ecr.aws/opensearchproject/opensearch-migrations-reindex-from-snapshot
+    tag: 3.4.2

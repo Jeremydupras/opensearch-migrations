@@ -2,6 +2,13 @@ name: Check a fleet runtime session
 on:
   workflow_call:
     inputs:
+      test_sha:
+        description: Test commit selected by the authorization job
+        type: string
+      console:
+        description: Run the Jenkins Create-VPC console milestone
+        type: boolean
+        default: false
       lease:
         description: Lease returned by the fleet allocator
         required: true
@@ -30,7 +37,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout-cone-mode: false
-          sparse-checkout: /.github/actions/fleet-lease-credentials/
+          sparse-checkout: |
+            /.github/actions/fleet-lease-credentials/
+            /.github/scripts/fleet-console/
       - name: Obtain credentials for this lease
         id: session
         uses: ./.github/actions/fleet-lease-credentials
@@ -38,6 +47,7 @@ jobs:
           lease: ${{ inputs.lease }}
           api-url: ${{ vars.FLEET_LEASE_API_URL }}
       - name: Verify the runtime role and pull the pilot image
+        if: ${{ !inputs.console }}
         shell: bash
         env:
           AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
@@ -67,7 +77,7 @@ jobs:
           # get-login-password called ECR GetAuthorizationToken with this session.
           touch "$RUNNER_TEMP/runtime-ready"
       - name: Check the leased Create-VPC stack and EKS cluster
-        if: inputs.check_deployment
+        if: inputs.check_deployment && !inputs.console
         shell: bash
         env:
           AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
@@ -90,6 +100,37 @@ jobs:
               .cluster | .arn == $arn and .status == "ACTIVE" and
               .tags["aws:cloudformation:stack-name"] == $stack' >/dev/null
           echo "Runtime confirmed stack $stack and active cluster $cluster."
+      - name: Check out the authorized test revision
+        if: inputs.console && inputs.check_deployment
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.test_sha }}
+          path: test-revision
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/scripts/fleet-console/check.sh
+      - name: Run the Create-VPC test and report its exit status
+        if: inputs.console && inputs.check_deployment
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
+          AWS_REGION: us-east-1
+          ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
+          LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
+          TEST_SHA: ${{ inputs.test_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TEST_SHA" =~ ^[a-f0-9]{40}$ || "$(git -C test-revision rev-parse HEAD)" != "$TEST_SHA" ]]; then
+            echo "::error::Runtime checkout does not match the authorized test commit"
+            exit 1
+          fi
+          export KUBECONFIG="$RUNNER_TEMP/console-kubeconfig"
+          cluster="migration-eks-cluster-${LEASE_ID#L}-$AWS_REGION"
+          aws eks update-kubeconfig --name "$cluster" --alias "$cluster"
+          expected="arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-runtime/${LEASE_ID}-runtime-test"
+          kubectl auth whoami -o json | jq -e --arg user "$expected" '.status.userInfo.username == $user' >/dev/null
+          bash test-revision/.github/scripts/fleet-console/check.sh
       - name: Signal that the original session is ready for release
         if: ${{ !inputs.check_deployment }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
