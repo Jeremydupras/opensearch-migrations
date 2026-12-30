@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "$ACCOUNT_ID" =~ ^[0-9]{12}$ && "$LEASE_ID" =~ ^L[0-9]{16}$ && "$AWS_REGION" == us-east-1 ]]
-[[ "$CACHE_REGISTRY" =~ ^[0-9]{12}\.dkr\.ecr\.us-east-1\.amazonaws\.com$ ]]
+if [[ ! "$ACCOUNT_ID" =~ ^[0-9]{12}$ || ! "$LEASE_ID" =~ ^L[0-9]{16}$ || "$AWS_REGION" != us-east-1 ]]; then
+  echo "::error::Invalid Create-VPC lease or region"
+  exit 1
+fi
+[[ "$CACHE_REGISTRY" =~ ^[0-9]{12}\.dkr\.ecr\.us-east-1\.amazonaws\.com$ ]] || { echo "::error::Unexpected fleet account, role or registry"; exit 1; }
 caller=$(aws sts get-caller-identity --query Arn --output text)
-[[ "$caller" == "arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-GHA-CFN-provision/${LEASE_ID}-provision-"* ]]
+[[ "$caller" == "arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-GHA-CFN-provision/${LEASE_ID}-provision-"* ]] || { echo "::error::Unexpected fleet account, role or registry"; exit 1; }
 
 scripts=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -18,7 +21,7 @@ installer=$(aws cloudformation describe-stacks --stack-name "$stack" --output js
     .Stacks | select(length == 1) | .[0] | select(.StackName == $stack and .StackStatus == "CREATE_COMPLETE"
       and any(.Tags[]; .Key == "fleet-lease-id" and .Value == $lease)) |
     .Outputs[] | select(.OutputKey == "FleetConsoleInstallerArn") | .OutputValue')
-[[ "$installer" == "arn:aws:iam::${ACCOUNT_ID}:role/${stack:0:25}-EKSInfraMigrationsEKSClus-"???????????? ]]
+[[ "$installer" == "arn:aws:iam::${ACCOUNT_ID}:role/${stack:0:25}-EKSInfraMigrationsEKSClus-"???????????? ]] || { echo "::error::Unexpected fleet account, role or registry"; exit 1; }
 aws eks update-kubeconfig --name "$cluster" --alias "$cluster" --role-arn "$installer"
 chart="$tmp/migration-assistant-3.4.2.tgz"
 url=https://github.com/opensearch-project/opensearch-migrations/releases/download/3.4.2
@@ -40,7 +43,7 @@ helm upgrade --install ma "$chart" --namespace ma --create-namespace --timeout 2
   --set-string "images.migrationConsole.repository=$repo,images.installer.repository=$repo" \
   --set-string "images.migrationConsole.tag=3.4.2@$digest,images.installer.tag=3.4.2@$digest"
 
-runtime_user="arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-console-check/$LEASE_ID"
+runtime_user="arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-runtime/${LEASE_ID}-runtime-test"
 sed "s|RUNTIME_USER|$runtime_user|g" "$scripts/access.yaml" > "$tmp/access.yaml"
 kubectl apply -f "$tmp/access.yaml"
 policy=validatingadmissionpolicy/fleet-console-version
@@ -51,3 +54,6 @@ kubectl get "$policy" -o json |
 # Grant access only after the admission policy and its binding are present.
 kubectl create rolebinding fleet-console-version -n ma --role=fleet-console-version --user="$runtime_user" \
   --dry-run=client -o yaml | kubectl apply -f -
+
+# Provisioning hands runtime a ready console pod.
+kubectl wait --namespace ma --for=condition=ready pod/migration-console-0 --timeout=600s

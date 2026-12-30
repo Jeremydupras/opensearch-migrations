@@ -1,0 +1,49 @@
+name: Clean up the leased Create-VPC deployment
+on:
+  workflow_call:
+    inputs:
+      lease:
+        description: Lease returned by the allocator
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  cleanup:
+    if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+    environment: migrations-ci-pool-1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the lease action from the pilot revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/actions/fleet-lease-credentials/
+      - name: Obtain credentials for this lease
+        id: session
+        uses: ./.github/actions/fleet-lease-credentials
+        with:
+          lease: ${{ inputs.lease }}
+          api-url: ${{ vars.FLEET_LEASE_API_URL }}
+      - name: Delete the leased stack and wait for CloudFormation
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
+          AWS_REGION: us-east-1
+          ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
+          LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
+        run: |
+          set -euo pipefail
+          caller=$(aws sts get-caller-identity --query Arn --output text)
+          [[ "$caller" == "arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-GHA-CFN-cleanup/${LEASE_ID}-cleanup-"* ]] || { echo "::error::Unexpected fleet account, role or registry"; exit 1; }
+          stack="MA-ekscvpc-${LEASE_ID}-$AWS_REGION"
+          aws cloudformation delete-stack --stack-name "$stack"
+          aws cloudformation wait stack-delete-complete --stack-name "$stack"

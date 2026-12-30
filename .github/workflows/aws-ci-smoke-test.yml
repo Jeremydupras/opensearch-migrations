@@ -43,7 +43,7 @@ jobs:
       execute: ${{ inputs.pilot != 'create-vpc-plan' }}
       console: ${{ inputs.pilot == 'create-vpc-console' }}
 
-  runtime:
+  session-cutoff:
     if: inputs.pilot == 'session-cutoff'
     needs: request-lease
     permissions:
@@ -54,9 +54,9 @@ jobs:
     with:
       lease: ${{ needs.request-lease.outputs.lease }}
 
-  check-deployment:
+  runtime:
     if: inputs.pilot == 'create-vpc-execute' || inputs.pilot == 'create-vpc-console'
-    needs: [request-lease, provision]
+    needs: [authorize, request-lease, provision]
     permissions:
       actions: read
       contents: read
@@ -64,6 +64,7 @@ jobs:
     uses: ./.github/workflows/aws-ci-runtime.yml
     with:
       lease: ${{ needs.request-lease.outputs.lease }}
+      test_sha: ${{ needs.authorize.outputs.test_sha }}
       check_deployment: true
       console: ${{ inputs.pilot == 'create-vpc-console' }}
 
@@ -86,15 +87,25 @@ jobs:
             count=$(gh api "$run/artifacts?name=$MARKER" --jq '[.artifacts[] | select(.expired == false)] | length')
             if [[ "$count" == 1 ]]; then exit 0; fi
             status=$(gh api "$run/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-              --jq '.jobs[] | select(.name == "runtime / check-runtime") | .status')
+              --jq '.jobs[] | select(.name == "session-cutoff / check-runtime") | .status')
             if [[ "$status" == completed ]]; then break; fi
             sleep 10
           done
           echo "::error::Runtime did not signal a successful pre-release ECR check"
           exit 1
 
+  cleanup:
+    needs: [request-lease, provision, runtime]
+    if: always() && needs.request-lease.result == 'success' && inputs.pilot != 'session-cutoff'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/aws-ci-cleanup.yml
+    with:
+      lease: ${{ needs.request-lease.outputs.lease }}
+
   release:
-    needs: [request-lease, provision, check-deployment, wait-for-runtime]
+    needs: [request-lease, cleanup, wait-for-runtime]
     if: always() && needs.request-lease.result == 'success' && needs.request-lease.outputs.lease != ''
     permissions:
       id-token: write

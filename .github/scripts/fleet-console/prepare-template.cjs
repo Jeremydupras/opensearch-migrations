@@ -40,7 +40,7 @@ resources.FleetConsoleAccess = {
   Type: 'AWS::EKS::AccessEntry',
   Properties: {
     ClusterName: { Ref: cluster },
-    PrincipalArn: sub('arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ci-console-check'),
+    PrincipalArn: sub('arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ci-runtime'),
     Type: 'STANDARD',
   },
 };

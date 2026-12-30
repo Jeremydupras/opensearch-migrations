@@ -37,7 +37,7 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     resourceNames: [migration-console-0]
-    verbs: [get, list, watch]
+    verbs: [get]
   - apiGroups: [""]
     resources: [pods/exec]
     resourceNames: [migration-console-0]
