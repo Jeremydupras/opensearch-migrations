@@ -10,6 +10,7 @@ on:
         options:
           - create-vpc-plan
           - create-vpc-execute
+          - create-vpc-console
           - session-cutoff
 
 permissions: {}
@@ -31,7 +32,7 @@ jobs:
       test_sha: ${{ needs.authorize.outputs.test_sha }}
 
   provision:
-    if: inputs.pilot == 'create-vpc-plan' || inputs.pilot == 'create-vpc-execute'
+    if: contains(fromJSON('["create-vpc-plan","create-vpc-execute","create-vpc-console"]'), inputs.pilot)
     needs: request-lease
     permissions:
       contents: read
@@ -39,7 +40,8 @@ jobs:
     uses: ./.github/workflows/aws-ci-provision.yml
     with:
       lease: ${{ needs.request-lease.outputs.lease }}
-      execute: ${{ inputs.pilot == 'create-vpc-execute' }}
+      execute: ${{ inputs.pilot != 'create-vpc-plan' }}
+      console: ${{ inputs.pilot == 'create-vpc-console' }}
 
   runtime:
     if: inputs.pilot == 'session-cutoff'
@@ -53,7 +55,7 @@ jobs:
       lease: ${{ needs.request-lease.outputs.lease }}
 
   check-deployment:
-    if: inputs.pilot == 'create-vpc-execute'
+    if: inputs.pilot == 'create-vpc-execute' || inputs.pilot == 'create-vpc-console'
     needs: [request-lease, provision]
     permissions:
       actions: read
@@ -63,6 +65,7 @@ jobs:
     with:
       lease: ${{ needs.request-lease.outputs.lease }}
       check_deployment: true
+      console: ${{ inputs.pilot == 'create-vpc-console' }}
 
   wait-for-runtime:
     if: inputs.pilot == 'session-cutoff'
