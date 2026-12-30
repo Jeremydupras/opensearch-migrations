@@ -69,18 +69,20 @@ jobs:
           [[ "$caller" == "arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-GHA-CFN-provision/${LEASE_ID}-provision-"* ]] || {
             echo "::error::Unexpected AWS account or provision role session"; exit 1;
           }
+          stack="MA-ekscvpc-${LEASE_ID}-${AWS_REGION}"
           deploy_args=(
             --region "$AWS_REGION"
             --template-file "$RUNNER_TEMP/create-vpc.json"
-            --stack-name "MA-ekscvpc-${LEASE_ID}-${AWS_REGION}"
             --parameter-overrides "Stage=${LEASE_ID#L}" AvailabilityZoneCount=3
             --tags "fleet-lease-id=${LEASE_ID}" "fleet-stage=${LEASE_ID#L}"
             --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM
           )
-          if [[ "$EXECUTE_CHANGE_SET" != true ]]; then
-            deploy_args+=(--no-execute-changeset)
+          if [[ "$EXECUTE_CHANGE_SET" == true ]]; then
+            python3 .github/scripts/fleet-console/stack_progress.py deploy "$stack" "${deploy_args[@]}"
+          else
+            aws cloudformation deploy --stack-name "$stack" "${deploy_args[@]}" --no-execute-changeset
+            echo "Created the change set for $stack (plan only)."
           fi
-          aws cloudformation deploy "${deploy_args[@]}"
 
   install-console:
     if: inputs.execute && inputs.console

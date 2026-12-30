@@ -42,12 +42,14 @@ aws ecr get-login-password | docker login --username AWS --password-stdin "$CACH
 aws_auth="$DOCKER_CONFIG/config.json"
 skopeo inspect --authfile "$aws_auth" --retry-times 3 --raw "docker://$repo:3.4.2" > "$tmp/manifest"
 echo "${digest#sha256:}  $tmp/manifest" | sha256sum --check
+echo "Verified the chart and cached console image. Installing Helm release ma."
 helm upgrade --install ma "$chart_dir" --namespace ma --create-namespace --timeout 25m \
   -f "$chart_dir/valuesEks.yaml" -f "$scripts/values.yaml" \
   --set-string "stageName=$stage,aws.region=$AWS_REGION,aws.account=$ACCOUNT_ID,aws.eksClusterName=$cluster" \
   --set-string "images.migrationConsole.repository=$repo,images.installer.repository=$repo" \
   --set-string "images.migrationConsole.tag=3.4.2@$digest,images.installer.tag=3.4.2@$digest"
 
+echo "Helm install completed. Configuring runtime access to the console."
 runtime_user="arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-runtime/${LEASE_ID}-runtime-test"
 sed "s|RUNTIME_USER|$runtime_user|g" "$scripts/access.yaml" > "$tmp/access.yaml"
 kubectl apply -f "$tmp/access.yaml"
@@ -61,4 +63,6 @@ kubectl create rolebinding fleet-console-version -n ma --role=fleet-console-vers
   --dry-run=client -o yaml | kubectl apply -f -
 
 # Provisioning hands runtime a ready console pod.
+echo "Runtime access configured. Waiting for ma/migration-console-0 to become Ready."
 kubectl wait --namespace ma --for=condition=ready pod/migration-console-0 --timeout=600s
+echo "Console pod ma/migration-console-0 is Ready."

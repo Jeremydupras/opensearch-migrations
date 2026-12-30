@@ -23,4 +23,6 @@ installer=$(jq -er --arg lease "$LEASE_ID" --arg stack "$stack" '
   | .Outputs[] | select(.OutputKey == "FleetConsoleInstallerArn") | .OutputValue' "$tmp/stack")
 [[ "$installer" == "arn:aws:iam::${ACCOUNT_ID}:role/${stack:0:25}-EKSInfraMigrationsEKSClus-"???????????? ]]
 aws eks update-kubeconfig --name "$cluster" --role-arn "$installer"
+echo "Uninstalling Helm release ma and waiting for its cleanup hooks."
 helm uninstall ma --namespace ma --ignore-not-found --wait --timeout 15m
+echo "Helm uninstall completed."
