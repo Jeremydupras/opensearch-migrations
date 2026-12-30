@@ -54,8 +54,7 @@ jobs:
           if [[ "$CLEAN_CONSOLE" == true ]]; then
             bash .github/scripts/fleet-console/cleanup.sh
           fi
-          aws cloudformation delete-stack --stack-name "$stack"
-          aws cloudformation wait stack-delete-complete --stack-name "$stack"
+          python3 .github/scripts/fleet-console/stack_progress.py delete "$stack"
 
       - name: Verify user teardown before releasing the lease
         if: ${{ !cancelled() && steps.session.outcome == 'success' }}
@@ -72,6 +71,7 @@ jobs:
             const lease = process.env.LEASE_ID;
             const deadline = Date.now() + 5 * 60_000;
             let last = 'Inventory is still pending';
+            core.info('Checking the leased account for remaining resources.');
             while (Date.now() < deadline) {
               const token = await core.getIDToken('osm-ci-fleet');
               let reply;
@@ -86,6 +86,7 @@ jobs:
                 const result = await reply.json();
                 if (result.lease_id !== lease || !Array.isArray(result.remaining)) throw new Error('Invalid cleanup inventory');
                 if (result.status === 'clean' && result.remaining.length === 0) {
+                  core.info('Inventory complete. No resources remain for this lease.');
                   await core.summary.addRaw('Verified user cleanup for ' + lease).write();
                   return;
                 }

@@ -95,6 +95,7 @@ jobs:
               (.Stacks | length) == 1 and (.Stacks[0] |
                 .StackName == $stack and .StackStatus == "CREATE_COMPLETE" and
                 any(.Tags[]; .Key == "fleet-lease-id" and .Value == $lease))' >/dev/null
+          echo "CloudFormation confirmed $stack is CREATE_COMPLETE."
           aws eks describe-cluster --name "$cluster" --output json |
             jq -e --arg arn "arn:aws:eks:${AWS_REGION}:${ACCOUNT_ID}:cluster/$cluster" --arg stack "$stack" '
               .cluster | .arn == $arn and .status == "ACTIVE" and
@@ -126,11 +127,19 @@ jobs:
             exit 1
           fi
           export KUBECONFIG="$RUNNER_TEMP/console-kubeconfig"
+          stack="MA-ekscvpc-${LEASE_ID}-$AWS_REGION"
+          if status=$(aws cloudformation describe-stacks --stack-name "$stack" --query 'Stacks[0].StackStatus' --output text); then
+            echo "CloudFormation reports $stack is $status."
+          fi
           cluster="migration-eks-cluster-${LEASE_ID#L}-$AWS_REGION"
           aws eks update-kubeconfig --name "$cluster" --alias "$cluster"
           expected="arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-runtime/${LEASE_ID}-runtime-test"
           kubectl auth whoami -o json | jq -e --arg user "$expected" '.status.userInfo.username == $user' >/dev/null
-          bash test-revision/.github/scripts/fleet-console/check.sh
+          echo "Runtime access confirmed. Running console --version in ma/migration-console-0."
+          result=0
+          bash test-revision/.github/scripts/fleet-console/check.sh || result=$?
+          echo "Console check finished with exit code $result."
+          exit "$result"
       - name: Signal that the original session is ready for release
         if: ${{ !inputs.check_deployment }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
