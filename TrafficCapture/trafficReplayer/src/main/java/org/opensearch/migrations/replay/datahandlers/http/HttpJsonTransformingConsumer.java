@@ -55,6 +55,7 @@ public class HttpJsonTransformingConsumer<R> implements IPacketFinalizingConsume
     private final RequestPipelineOrchestrator<R> pipelineOrchestrator;
     private final EmbeddedChannel channel;
     private final IReplayContexts.IRequestTransformationContext transformationContext;
+    private final boolean recordTransformOutcome;
     private Exception lastConsumeException;
 
     /**
@@ -75,7 +76,23 @@ public class HttpJsonTransformingConsumer<R> implements IPacketFinalizingConsume
         IPacketFinalizingConsumer<R> transformedPacketReceiver,
         IReplayContexts.IRequestTransformationContext transformationContext
     ) {
+        this(transformer, authTransformerFactory, transformedPacketReceiver, transformationContext, true);
+    }
+
+    /**
+     * @param recordTransformOutcome false when this consumer re-prepares a request whose transformation
+     *                               outcome was already recorded, so that the success, skip and failure
+     *                               counters are not incremented a second time for the same request
+     */
+    public HttpJsonTransformingConsumer(
+        IJsonTransformer transformer,
+        IAuthTransformerFactory authTransformerFactory,
+        IPacketFinalizingConsumer<R> transformedPacketReceiver,
+        IReplayContexts.IRequestTransformationContext transformationContext,
+        boolean recordTransformOutcome
+    ) {
         this.transformationContext = transformationContext;
+        this.recordTransformOutcome = recordTransformOutcome;
         chunkSizes = new ArrayList<>(HTTP_MESSAGE_NUM_SEGMENTS);
         chunkSizes.add(new ArrayList<>(EXPECTED_PACKET_COUNT_GUESS_FOR_HEADERS));
         chunks = new ArrayList<>(HTTP_MESSAGE_NUM_SEGMENTS + EXPECTED_PACKET_COUNT_GUESS_FOR_HEADERS);
@@ -130,22 +147,24 @@ public class HttpJsonTransformingConsumer<R> implements IPacketFinalizingConsume
                 channel.writeInbound(new EndOfInput());   // so send our own version of 'EOF'
             }
         } catch (RequestFilteredException e) {
-            log.atInfo().setMessage("Request filtered - skipping").log();
+            log.atInfo().setMessage("Request filtered - skipping: {}").addArgument(e::getMessage).log();
             channel.finishAndReleaseAll();
             channel.close();
-            transformationContext.onTransformSkip();
+            recordTransformSkip();
             return TextTrackedFuture.completedFuture(
-                new TransformedOutputAndResult<>(null, HttpRequestTransformationStatus.skipped()),
+                new TransformedOutputAndResult<>(null, e.toSkippedStatus()),
                 () -> FILTERED_REQUEST_FUTURE_LABEL
             );
         } catch (Exception e) {
-            if (hasRequestFilteredCause(e)) {
-                log.atInfo().setMessage("Request filtered (wrapped) - skipping").log();
+            var filtered = RequestFilteredException.findInCauseChain(e);
+            if (filtered.isPresent()) {
+                log.atInfo().setMessage("Request filtered (wrapped) - skipping: {}")
+                    .addArgument(() -> filtered.get().getMessage()).log();
                 channel.finishAndReleaseAll();
                 channel.close();
-                transformationContext.onTransformSkip();
+                recordTransformSkip();
                 return TextTrackedFuture.completedFuture(
-                    new TransformedOutputAndResult<>(null, HttpRequestTransformationStatus.skipped()),
+                    new TransformedOutputAndResult<>(null, filtered.get().toSkippedStatus()),
                     () -> FILTERED_REQUEST_FUTURE_LABEL
                 );
             }
@@ -206,7 +225,7 @@ public class HttpJsonTransformingConsumer<R> implements IPacketFinalizingConsume
                 signedHeaders -> serializeHeadersAndPrependToBody(signedHeaders, bodyByteBufs, snapshotChunkSizes)
             );
 
-            transformationContext.onTransformSuccess();
+            recordTransformSuccess();
             // R is ByteBufListProducer in production — this cast is safe because
             // SigningByteBufListProducer extends ByteBufListProducer
             var result = (TransformedOutputAndResult<R>) (TransformedOutputAndResult<?>)
@@ -278,24 +297,25 @@ public class HttpJsonTransformingConsumer<R> implements IPacketFinalizingConsume
         return offloadingHandler.getPacketReceiverCompletionFuture().getDeferredFutureThroughHandle((v, t) -> {
             if (t != null) {
                 t = TrackedFuture.unwindPossibleCompletionException(t);
-                if (hasRequestFilteredCause(t)) {
-                    transformationContext.onTransformSkip();
+                var filtered = RequestFilteredException.findInCauseChain(t);
+                if (filtered.isPresent()) {
+                    recordTransformSkip();
                     return TextTrackedFuture.completedFuture(
                         new TransformedOutputAndResult<>(
                             null,
-                            HttpRequestTransformationStatus.skipped()
+                            filtered.get().toSkippedStatus()
                         ),
                         () -> FILTERED_REQUEST_FUTURE_LABEL
                     );
                 }
-                transformationContext.onTransformFailure();
+                recordTransformFailure();
                 if (t instanceof NoContentException) {
                     return redriveWithoutTransformation(offloadingHandler.packetReceiver, t);
                 } else {
                     throw new CompletionException(t);
                 }
             } else {
-                transformationContext.onTransformSuccess();
+                recordTransformSuccess();
                 return TextTrackedFuture.completedFuture(v, () -> "transformedHttpMessageValue");
             }
         }, () -> "HttpJsonTransformingConsumer.finalizeRequest() is waiting to handle");
@@ -324,23 +344,33 @@ public class HttpJsonTransformingConsumer<R> implements IPacketFinalizingConsume
             () -> "redrive final packaging"
         ).whenComplete((v, t) -> {
             if (t != null || (v != null && v.transformationStatus.isError())) {
-                transformationContext.onTransformFailure();
+                recordTransformFailure();
             } else {
-                transformationContext.onTransformSkip();
+                recordTransformSkip();
             }
         }, () -> "HttpJsonTransformingConsumer.redriveWithoutTransformation().map()");
+    }
+
+    private void recordTransformSuccess() {
+        if (recordTransformOutcome) {
+            transformationContext.onTransformSuccess();
+        }
+    }
+
+    private void recordTransformSkip() {
+        if (recordTransformOutcome) {
+            transformationContext.onTransformSkip();
+        }
+    }
+
+    private void recordTransformFailure() {
+        if (recordTransformOutcome) {
+            transformationContext.onTransformFailure();
+        }
     }
 
     private static HttpRequestTransformationStatus makeStatusForRedrive(Throwable reason) {
         return reason == null
             ? HttpRequestTransformationStatus.completed() : HttpRequestTransformationStatus.makeError(reason);
-    }
-
-    private static boolean hasRequestFilteredCause(Throwable t) {
-        while (t != null) {
-            if (t instanceof RequestFilteredException) return true;
-            t = t.getCause();
-        }
-        return false;
     }
 }

@@ -298,6 +298,7 @@ Downstream dependencies that consume the proxy's checksum:
 | `spec.suppressCaptureForHeaderMatch` | **Gated**  | Traffic filtering changes | Yes (rolling) | ✅ | ✅ |
 | `spec.suppressCaptureForMethod` | **Gated**  | Traffic filtering changes | Yes (rolling) | ✅ | ✅ |
 | `spec.suppressCaptureForUriPath` | **Gated**  | Traffic filtering changes | Yes (rolling) | ✅ | ✅ |
+| `spec.suppressCaptureIfHeaderMissing` | **Gated**  | Traffic filtering changes | Yes (rolling) | ✅ | ✅ |
 | `spec.suppressMethodAndPath` | **Gated**  | Traffic filtering changes | Yes (rolling) | ✅ | ✅ |
 
 *(Note: Kafka and KafkaNodePool resources follow similar matrices established in Phase 1).*
@@ -312,6 +313,7 @@ The replayer has no downstream dependencies — nothing waits on it. The checksu
 | `spec.kafkaTrafficPropertyFile` | Impossible | Kafka connection properties — fundamental to consumer setup | N/A | ✅ |
 | `spec.removeAuthHeader` | **Gated** | Toggles auth header stripping | Yes (rolling) | ✅ |
 | `spec.preserveSourceGeneratedIds` | **Gated** | Changes the document IDs replayed writes get on the target | Yes (rolling) | ✅ |
+| `spec.requestFilterConfig` | **Gated** | Changes which captured requests are replayed or skipped | Yes (rolling) | ✅ |
 | `spec.transformerConfig` | **Gated** | Changes traffic transformation — could corrupt replay | Yes (rolling) | ✅ |
 | `spec.transformerConfigEncoded` | **Gated** | Same as above, different encoding | Yes (rolling) | ✅ |
 | `spec.transformerConfigFile` | **Gated** | Same as above, file reference | Yes (rolling) | ✅ |

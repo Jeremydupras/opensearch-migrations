@@ -1944,6 +1944,24 @@ exports[`test schemas matches expected argo schema matches expected 1`] = `
                       "type": "boolean",
                       "default": false
                     },
+                    "suppressCaptureIfHeaderMissing": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[!#$%&'*+.^_\`|~0-9A-Za-z-]+$"
+                      },
+                      "description": "List of HTTP header names, matched case-insensitively. A request missing any of these headers is forwarded to the source but not replayed. A header with an empty value counts as present. For example, ['Host'] excludes requests without a Host header. If a request's headers arrive in more than one read, some of its bytes may still be recorded in Kafka, but the replayer discards them.",
+                      "checksumFor": [
+                        "snapshot",
+                        "replayer"
+                      ],
+                      "changeRestriction": "gated",
+                      "x-checksum-for": [
+                        "snapshot",
+                        "replayer"
+                      ],
+                      "x-change-restriction": "gated"
+                    },
                     "suppressCaptureForMethod": {
                       "type": "string",
                       "default": ""
@@ -4407,6 +4425,13 @@ exports[`test schemas matches expected argo schema matches expected 1`] = `
                     "removeAuthHeader": {
                       "type": "boolean",
                       "default": false
+                    },
+                    "requestFilterConfig": {
+                      "type": "string",
+                      "description": "Inline request filter configuration as a JSON string: an object with one key, the predicate provider name, whose value configures the predicate (e.g. {\\"JsonJMESPathPredicateProvider\\":{\\"script\\":\\"method != 'DELETE'\\"}}). Requests that fail the predicate are skipped: nothing is sent to the target, the skip reason is recorded on the tuple, and replay continues with later requests. When this is not set and the target uses authConfig.sigv4, requests that SigV4 can't sign (no Host header, or an HTTP method the signer doesn't support) are skipped by default instead of being retried. Setting a filter replaces that default.",
+                      "changeRestriction": "gated",
+                      "x-change-restriction": "gated",
+                      "x-expert": true
                     },
                     "speedupFactor": {
                       "type": "number",
@@ -10024,6 +10049,24 @@ exports[`test schemas matches expected argo user matches expected 1`] = `
                       "message": "Use an HTTP header name, such as User-Agent, Authorization, or x-amz-security-token."
                     }
                   },
+                  "suppressCaptureIfHeaderMissing": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[!#$%&'*+.^_\`|~0-9A-Za-z-]+$"
+                    },
+                    "description": "List of HTTP header names, matched case-insensitively. A request missing any of these headers is forwarded to the source but not replayed. A header with an empty value counts as present. For example, ['Host'] excludes requests without a Host header. If a request's headers arrive in more than one read, some of its bytes may still be recorded in Kafka, but the replayer discards them.",
+                    "checksumFor": [
+                      "snapshot",
+                      "replayer"
+                    ],
+                    "changeRestriction": "gated",
+                    "x-checksum-for": [
+                      "snapshot",
+                      "replayer"
+                    ],
+                    "x-change-restriction": "gated"
+                  },
                   "suppressCaptureForMethod": {
                     "type": "string",
                     "default": "",
@@ -10693,6 +10736,13 @@ exports[`test schemas matches expected argo user matches expected 1`] = `
                     "description": "Remove the Authorization header from replayed requests without replacing it. Useful when the target uses a different auth mechanism (e.g. SigV4) configured separately.",
                     "changeRestriction": "gated",
                     "x-change-restriction": "gated"
+                  },
+                  "requestFilterConfig": {
+                    "type": "string",
+                    "description": "Inline request filter configuration as a JSON string: an object with one key, the predicate provider name, whose value configures the predicate (e.g. {\\"JsonJMESPathPredicateProvider\\":{\\"script\\":\\"method != 'DELETE'\\"}}). Requests that fail the predicate are skipped: nothing is sent to the target, the skip reason is recorded on the tuple, and replay continues with later requests. When this is not set and the target uses authConfig.sigv4, requests that SigV4 can't sign (no Host header, or an HTTP method the signer doesn't support) are skipped by default instead of being retried. Setting a filter replaces that default.",
+                    "changeRestriction": "gated",
+                    "x-change-restriction": "gated",
+                    "x-expert": true
                   },
                   "speedupFactor": {
                     "type": "number",
