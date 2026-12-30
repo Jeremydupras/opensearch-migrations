@@ -23,10 +23,6 @@ installer=$(aws cloudformation describe-stacks --stack-name "$stack" --output js
     .Outputs[] | select(.OutputKey == "FleetConsoleInstallerArn") | .OutputValue')
 [[ "$installer" == "arn:aws:iam::${ACCOUNT_ID}:role/${stack:0:25}-EKSInfraMigrationsEKSClus-"???????????? ]] || { echo "::error::Unexpected fleet account, role or registry"; exit 1; }
 aws eks update-kubeconfig --name "$cluster" --alias "$cluster" --role-arn "$installer"
-# Establish cleanup access before Helm can create workloads or persistent claims.
-cleanup_user="arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-GHA-CFN-cleanup/${LEASE_ID}-cleanup-test"
-kubectl create namespace ma --dry-run=client -o yaml | kubectl apply -f -
-sed "s|CLEANUP_USER|$cleanup_user|g" "$scripts/cleanup-access.yaml" | kubectl apply -f -
 chart="$tmp/migration-assistant-3.4.2.tgz"
 url=https://github.com/opensearch-project/opensearch-migrations/releases/download/3.4.2
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 \
