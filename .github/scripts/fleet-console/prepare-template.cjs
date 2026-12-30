@@ -44,5 +44,12 @@ resources.FleetConsoleAccess = {
     Type: 'STANDARD',
   },
 };
+resources.FleetCleanupAccess = {
+  ...resources.FleetConsoleAccess,
+  Properties: {
+    ...resources.FleetConsoleAccess.Properties,
+    PrincipalArn: sub('arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ci-GHA-CFN-cleanup'),
+  },
+};
 template.Outputs.FleetConsoleInstallerArn = { Value: { 'Fn::GetAtt': [installer, 'Arn'] } };
 fs.writeFileSync(path, JSON.stringify(template));

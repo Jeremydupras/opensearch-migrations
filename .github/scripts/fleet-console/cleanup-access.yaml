@@ -1,0 +1,45 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fleet-cleanup
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    resourceNames: ["ma"]
+    verbs: ["get", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fleet-cleanup
+subjects:
+  - kind: User
+    name: CLEANUP_USER
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: fleet-cleanup
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: fleet-read-claims, namespace: ma }
+rules:
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: fleet-read-claims, namespace: ma }
+subjects:
+  - kind: User
+    name: CLEANUP_USER
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: fleet-read-claims
+  apiGroup: rbac.authorization.k8s.io
