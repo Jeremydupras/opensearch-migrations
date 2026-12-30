@@ -28,7 +28,12 @@ url=https://github.com/opensearch-project/opensearch-migrations/releases/downloa
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 \
   "$url/migration-assistant-3.4.2.tgz" --output "$chart"
 echo "c3143555bd050a1ff30b9846f0a9de045d66c196a827cae682644ec56723cced  $chart" | sha256sum --check
-tar -xzf "$chart" -C "$tmp" migration-assistant/valuesEks.yaml
+tar -xzf "$chart" -C "$tmp"
+chart_dir="$tmp/migration-assistant"
+# In 3.4.2 the collector emits QUALIFIER as bare YAML. Preserve all 16 lease digits as a Kubernetes string.
+collector="$chart_dir/templates/resources/otel/simpleCollectorAsIndependentDaemonset.yaml"
+sed 's/value: {{ [.]Values[.]stageName }}/value: {{ .Values.stageName | quote }}/' "$collector" > "$tmp/collector.yaml"
+mv "$tmp/collector.yaml" "$collector"
 
 repo="$CACHE_REGISTRY/ecr-public/opensearchproject/opensearch-migrations-console"
 digest=sha256:ff0892bcbf357cec21e9b862842e1dd8c92fb51f9565a2fd6e19ed6811357605
@@ -37,8 +42,8 @@ aws ecr get-login-password | docker login --username AWS --password-stdin "$CACH
 aws_auth="$DOCKER_CONFIG/config.json"
 skopeo inspect --authfile "$aws_auth" --retry-times 3 --raw "docker://$repo:3.4.2" > "$tmp/manifest"
 echo "${digest#sha256:}  $tmp/manifest" | sha256sum --check
-helm upgrade --install ma "$chart" --namespace ma --create-namespace --timeout 25m \
-  -f "$tmp/migration-assistant/valuesEks.yaml" -f "$scripts/values.yaml" \
+helm upgrade --install ma "$chart_dir" --namespace ma --create-namespace --timeout 25m \
+  -f "$chart_dir/valuesEks.yaml" -f "$scripts/values.yaml" \
   --set-string "stageName=$stage,aws.region=$AWS_REGION,aws.account=$ACCOUNT_ID,aws.eksClusterName=$cluster" \
   --set-string "images.migrationConsole.repository=$repo,images.installer.repository=$repo" \
   --set-string "images.migrationConsole.tag=3.4.2@$digest,images.installer.tag=3.4.2@$digest"
