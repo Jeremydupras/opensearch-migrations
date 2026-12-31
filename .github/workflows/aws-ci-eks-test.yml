@@ -6,6 +6,14 @@ on:
       test_id:
         type: string
         required: true
+      lease_storage:
+        description: Use a lease-scoped S3 bucket and per-test data prefix
+        type: boolean
+        default: false
+      search_fixtures:
+        description: Install source and target search clusters with S3 snapshot storage
+        type: boolean
+        default: false
       lease:
         type: string
         required: true
@@ -20,6 +28,9 @@ jobs:
     uses: ./.github/workflows/aws-ci-provision.yml
     with:
       scope: cluster
+      # The EKS search fixtures use the bucket through a Pod Identity association.
+      lease_storage: &storage ${{ inputs.lease_storage || inputs.search_fixtures }}
+      search_fixtures: &fixtures ${{ inputs.search_fixtures }}
       test_id: ${{ inputs.test_id }}
       lease: ${{ inputs.lease }}
       backfill: ${{ inputs.test_id == 'backfill-0001' }}
@@ -49,7 +60,8 @@ jobs:
     uses: ./.github/workflows/aws-ci-cleanup.yml
     with:
       scope: cluster
-      lease_storage: ${{ inputs.test_id != 'create-vpc' }}
+      lease_storage: *storage
+      search_fixtures: *fixtures
       test_id: ${{ inputs.test_id }}
       lease: ${{ inputs.lease }}
       console: true

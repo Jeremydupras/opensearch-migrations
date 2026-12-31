@@ -46,8 +46,15 @@ kubectl apply -f "$tmp/access.yaml"
 policy=validatingadmissionpolicy/fleet-console-version
 if [[ "${LEASE_STORAGE:-false}" == true ]]; then
   kubectl create serviceaccount fleet-test-storage -n ma --dry-run=client -o yaml | kubectl apply -f -
+  prefix=$(bash "$scripts/../fleet-storage/test-path.sh")
+  bucket=$(bash "$scripts/../fleet-storage/bucket-name.sh")
+  kubectl create configmap "fleet-$FLEET_TEST_ID-storage" -n ma --dry-run=client -o yaml \
+    --from-literal=BUCKET_URI="${prefix%/}" --from-literal=BUCKET_NAME="$bucket" \
+    --from-literal=ENDPOINT="" --from-literal=AWS_REGION="$AWS_REGION" --from-literal=SNAPSHOT_ROLE_ARN="" |
+    kubectl label --local -f - workflows.argoproj.io/configmap-type=Parameter -o yaml | kubectl apply -f -
+  echo "Test storage is ready at $prefix."
 fi
-if [[ "$BACKFILL" == true || "$CDC" == true ]]; then
+if [[ "$SEARCH_FIXTURES" == true ]]; then
   helm dependency build deployment/k8s/charts/aggregates/testClusters
   bash "$scripts/../fleet-backfill/setup.sh"
 fi

@@ -14,12 +14,8 @@ on:
         description: Cluster and fixture to clean
         type: string
         default: create-vpc
-      cdc:
-        description: Include Jenkins end-to-end capture and replay (0040)
-        type: boolean
-        default: false
-      backfill:
-        description: Include Jenkins single-document backfill (0001)
+      search_fixtures:
+        description: Remove the source and target search clusters
         type: boolean
         default: false
       console:
@@ -42,7 +38,7 @@ env:
 jobs:
   user-cleanup:
     name: User cleanup
-    if: inputs.console && inputs.scope != 'verify' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+    if: (inputs.console || inputs.lease_storage) && inputs.scope != 'verify' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -66,7 +62,7 @@ jobs:
       - &cluster-session
         name: Obtain credentials for cluster cleanup
         id: session
-        if: inputs.console
+        if: inputs.console || inputs.lease_storage
         uses: ./.github/actions/fleet-lease-credentials
         with: &credential-inputs
           lease: ${{ inputs.lease }}
@@ -74,7 +70,7 @@ jobs:
       - &cluster-identity
         name: Verify the cluster cleanup session
         id: identity
-        if: inputs.console
+        if: inputs.console || inputs.lease_storage
         env: &session
           AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
@@ -99,26 +95,18 @@ jobs:
         if: &connected ${{ !cancelled() && steps.cluster.outputs.connected == 'true' }}
         env: *session
         run: bash .github/scripts/fleet-console/user-uninstall.sh
-      - name: Remove backfill snapshot data
-        if: &backfill-data ${{ !cancelled() && steps.identity.outcome == 'success' && (inputs.test_id == 'backfill-0001' || inputs.backfill) }}
+      - name: Remove this test's S3 data
+        if: &test-data ${{ !cancelled() && steps.identity.outcome == 'success' && inputs.lease_storage }}
         env: *session
-        run: FLEET_TEST_ID=backfill-0001 bash .github/scripts/fleet-storage/test-data.sh delete
-      - name: Remove CDC snapshot and replay data
-        if: &cdc-data ${{ !cancelled() && steps.identity.outcome == 'success' && (inputs.test_id == 'cdc-0040' || inputs.cdc) }}
-        env: *session
-        run: FLEET_TEST_ID=cdc-0040 bash .github/scripts/fleet-storage/test-data.sh delete
+        run: bash .github/scripts/fleet-storage/test-data.sh delete
       - name: Verify user cleanup on the running cluster
         if: *connected
         env: *session
         run: bash .github/scripts/fleet-console/verify-user-uninstall.sh
-      - name: Verify user cleanup of backfill snapshot data
-        if: *backfill-data
+      - name: Verify this test's S3 prefix is empty
+        if: *test-data
         env: *session
-        run: FLEET_TEST_ID=backfill-0001 bash .github/scripts/fleet-storage/test-data.sh verify
-      - name: Verify user cleanup of CDC snapshot and replay data
-        if: *cdc-data
-        env: *session
-        run: FLEET_TEST_ID=cdc-0040 bash .github/scripts/fleet-storage/test-data.sh verify
+        run: bash .github/scripts/fleet-storage/test-data.sh verify
 
   infrastructure-cleanup:
     name: Test infrastructure cleanup
@@ -133,14 +121,10 @@ jobs:
       - *cluster-session
       - *cluster-identity
       - *connect
-      - name: Remove the backfill source, target and configuration
-        if: ${{ !cancelled() && steps.cluster.outputs.connected == 'true' && (inputs.test_id == 'backfill-0001' || inputs.backfill) }}
+      - name: Remove the test's source and target search fixtures
+        if: ${{ !cancelled() && steps.cluster.outputs.connected == 'true' && inputs.search_fixtures }}
         env: *session
-        run: FLEET_TEST_ID=backfill-0001 bash .github/scripts/fleet-backfill/cleanup.sh
-      - name: Remove the CDC source, target and configuration
-        if: ${{ !cancelled() && steps.cluster.outputs.connected == 'true' && (inputs.test_id == 'cdc-0040' || inputs.cdc) }}
-        env: *session
-        run: FLEET_TEST_ID=cdc-0040 bash .github/scripts/fleet-backfill/cleanup.sh
+        run: bash .github/scripts/fleet-backfill/cleanup.sh
       - name: Remove the test namespace and access configuration
         if: *connected
         env: *session
@@ -174,7 +158,7 @@ jobs:
           AWS_SESSION_TOKEN: ${{ steps.aws-session.outputs.AWS_SESSION_TOKEN }}
         run: *verify-identity
       - name: Delete the test bucket
-        if: &bucket ${{ !cancelled() && steps.aws-identity.outcome == 'success' && (inputs.lease_storage || inputs.backfill || inputs.cdc) }}
+        if: &bucket ${{ !cancelled() && steps.aws-identity.outcome == 'success' && inputs.lease_storage }}
         env: *aws-session
         run: bash .github/scripts/fleet-storage/delete-bucket.sh
       - name: Delete the test stack

@@ -14,6 +14,10 @@ on:
         description: Prepare an S3 bucket for this test
         type: boolean
         default: false
+      search_fixtures:
+        description: Install the source and target search clusters
+        type: boolean
+        default: false
       cdc:
         description: Include Jenkins end-to-end capture and replay (0040)
         type: boolean
@@ -81,10 +85,11 @@ jobs:
           LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
           CACHE_REGISTRY: ${{ vars.FLEET_IMAGE_CACHE_REGISTRY }}
           CDC: ${{ inputs.cdc }}
-          FLEET_TEST_ID: ${{ inputs.backfill && 'backfill-0001' || inputs.cdc && 'cdc-0040' || inputs.test_id }}
+          FLEET_TEST_ID: ${{ inputs.test_id }}
           FLEET_LAYOUT: ${{ inputs.scope != 'all' && 'parallel' || 'single' }}
           BACKFILL: ${{ inputs.backfill }}
-          LEASE_STORAGE: ${{ inputs.lease_storage || inputs.backfill || inputs.cdc }}
+          LEASE_STORAGE: ${{ inputs.lease_storage }}
+          SEARCH_FIXTURES: ${{ inputs.search_fixtures }}
           EXECUTE_CHANGE_SET: ${{ inputs.execute }}
           CONSOLE: ${{ inputs.console }}
         run: bash .github/scripts/fleet-console/setup-lease-stack.sh

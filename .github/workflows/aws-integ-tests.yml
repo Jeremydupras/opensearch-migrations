@@ -37,6 +37,7 @@ jobs:
     uses: ./.github/workflows/aws-ci-eks-test.yml
     with:
       test_id: backfill-0001
+      search_fixtures: true
       lease: ${{ needs.request-lease.outputs.lease }}
 
   eks-cdc-full-e2e-test:
@@ -45,6 +46,7 @@ jobs:
     uses: ./.github/workflows/aws-ci-eks-test.yml
     with:
       test_id: cdc-0040
+      search_fixtures: true
       lease: ${{ needs.request-lease.outputs.lease }}
 
   cleanup:
