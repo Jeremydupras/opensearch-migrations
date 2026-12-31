@@ -74,14 +74,14 @@ jobs:
             /.github/scripts/fleet-backfill/
             /.github/scripts/fleet-storage/
             /deployment/k8s/charts/aggregates/testClusters/
-      - name: Prepare the selected search cluster configuration
+      - name: Validate the selected search cluster images
         if: inputs.search_fixtures || inputs.source_image != '' || inputs.target_image != ''
         env:
           SEARCH_FIXTURES: ${{ inputs.search_fixtures }}
           SOURCE_IMAGE: ${{ inputs.source_image }}
           TARGET_IMAGE: ${{ inputs.target_image }}
           FLEET_TEST_ID: ${{ inputs.test_id }}
-        run: ruby .github/scripts/fleet-backfill/prepare-fixtures.rb
+        run: bash .github/scripts/fleet-backfill/setup.sh --validate
       - name: Obtain credentials for this lease
         id: session
         uses: ./.github/actions/fleet-lease-credentials
@@ -104,6 +104,8 @@ jobs:
           BACKFILL: ${{ inputs.backfill }}
           LEASE_STORAGE: ${{ inputs.lease_storage }}
           SEARCH_FIXTURES: ${{ inputs.search_fixtures }}
+          SOURCE_IMAGE: ${{ inputs.source_image }}
+          TARGET_IMAGE: ${{ inputs.target_image }}
           EXECUTE_CHANGE_SET: ${{ inputs.execute }}
           CONSOLE: ${{ inputs.console }}
         run: bash .github/scripts/fleet-console/setup-lease-stack.sh
