@@ -1,24 +1,15 @@
 name: AWS fleet integration tests
 
 on:
-  pull_request_target:
-    branches: [gha-CIfleet]
-    types: [labeled, closed]
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
   authorize:
-    if: >-
-      github.repository == 'Jeremydupras/opensearch-migrations' &&
-      github.ref == 'refs/heads/gha-CIfleet' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.action == 'labeled' && github.event.label.name == 'run-eks-tests') ||
-       (github.event.action == 'closed' && github.event.pull_request.merged == true))
+    if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     permissions:
       contents: read
-      pull-requests: read
     uses: ./.github/workflows/aws-ci-authorize.yml
 
   request-lease:
