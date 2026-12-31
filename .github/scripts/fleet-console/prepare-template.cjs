@@ -49,15 +49,15 @@ resources.FleetConsoleAccess = {
 };
 template.Outputs.FleetConsoleInstallerArn = { Value: { 'Fn::GetAtt': [installer, 'Arn'] } };
 if (process.argv[3] === 'true') {
-  // Only this hook-approved variant may use snapshot storage. Remove the release role's
-  // other permissions before marking it as a backfill workload.
+  // Only this hook-approved variant grants the shared lease storage capability. Remove the release role's
+  // other permissions before marking it for lease storage.
   const pod = resources.EKSInfraMigrationsPodIdentityRole873942CE.Properties;
   delete pod.ManagedPolicyArns;
-  pod.Tags = [{ Key: 'fleet-component', Value: 'backfill' }];
+  pod.Tags = [{ Key: 'fleet-component', Value: 'lease-storage' }];
   pod.AssumeRolePolicyDocument.Statement[0].Condition = { StringEquals: {
     'aws:RequestTag/eks-cluster-arn': sub('arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/migration-eks-cluster-${Stage}-${AWS::Region}'),
     'aws:RequestTag/kubernetes-namespace': 'ma',
-    'aws:RequestTag/kubernetes-service-account': ['fleet-backfill-source', 'migrations-service-account',
+    'aws:RequestTag/kubernetes-service-account': ['fleet-test-storage', 'migrations-service-account',
       'migration-console-access-role', 'argo-workflow-executor', 'argo-test-workflow-executor'],
   } };
   delete resources.EKSInfraMigrationsPodIdentityRoleDefaultPolicy701D83EF;
@@ -68,6 +68,6 @@ if (process.argv[3] === 'true') {
       's3:ListMultipartUploadParts'], Resource: sub(bucket + '/*') },
   ];
   const { Properties, DependsOn, Type } = resources.EKSInfraMigrationConsolePodIdentityAssociationBCF7460B;
-  resources.FleetBackfillSourceIdentity = { Type, DependsOn, Properties: { ...Properties, ServiceAccount: 'fleet-backfill-source' } };
+  resources.FleetTestStorageIdentity = { Type, DependsOn, Properties: { ...Properties, ServiceAccount: 'fleet-test-storage' } };
 }
 fs.writeFileSync(path, JSON.stringify(template));

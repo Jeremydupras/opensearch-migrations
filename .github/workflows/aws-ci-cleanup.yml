@@ -2,6 +2,10 @@ name: Clean up the leased Create-VPC deployment
 on:
   workflow_call:
     inputs:
+      lease_storage:
+        description: Prepare or remove the shared S3 bucket for this lease
+        type: boolean
+        default: false
       backfill:
         description: Include Jenkins single-document backfill (0001)
         type: boolean
@@ -36,6 +40,7 @@ jobs:
             /.github/actions/fleet-lease-credentials/
             /.github/scripts/fleet-console/
             /.github/scripts/fleet-backfill/
+            /.github/scripts/fleet-storage/
       - name: Obtain credentials for this lease
         id: session
         uses: ./.github/actions/fleet-lease-credentials
@@ -48,6 +53,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
           AWS_SESSION_TOKEN: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
           BACKFILL: ${{ inputs.backfill }}
+          LEASE_STORAGE: ${{ inputs.lease_storage || inputs.backfill }}
           CLEAN_CONSOLE: ${{ inputs.console }}
           AWS_REGION: us-east-1
           ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
@@ -61,8 +67,8 @@ jobs:
             bash .github/scripts/fleet-console/cleanup.sh
           fi
           python3 .github/scripts/fleet-console/stack_progress.py delete "$stack"
-          if [[ "$BACKFILL" == true ]]; then
-            bash .github/scripts/fleet-backfill/delete-bucket.sh
+          if [[ "$LEASE_STORAGE" == true ]]; then
+            bash .github/scripts/fleet-storage/delete-bucket.sh
           fi
 
       - name: Verify user teardown before releasing the lease

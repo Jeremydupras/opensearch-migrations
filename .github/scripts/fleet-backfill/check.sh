@@ -3,7 +3,8 @@ set -euo pipefail
 
 # Run Jenkins case 0001 in the installed release. The admission policy permits this exact argv.
 console=(kubectl exec -n ma migration-console-0 -c console --)
-"${console[@]}" /.venv/bin/pytest /root/lib/integ_test/integ_test/ma_workflow_test.py \
+adapter=$(cat "$(dirname "$0")/run-case.py")
+"${console[@]}" /.venv/bin/python -c "$adapter" "$FLEET_TEST_ID" /root/lib/integ_test/integ_test/ma_workflow_test.py \
   --test_ids=0001 --source_version=ES_7.10 --target_version=OS_2.19 --reuse_clusters \
   --unique_id=fleet-0001 -s
 # pytest can exit successfully when its version filter skips a case.

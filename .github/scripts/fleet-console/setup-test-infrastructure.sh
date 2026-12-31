@@ -20,7 +20,7 @@ curl --fail --silent --show-error --location --proto '=https' --proto-redir '=ht
   --retry 2 "$url/Migration-Assistant-Infra-Create-VPC-eks.template.json" --output "$tmp/create-vpc.json"
 echo "c86e9921534c8b3950a2180b5d6d18a775abca31893968604b3d0826fc7d8dc4  $tmp/create-vpc.json" | sha256sum -c -
 if [[ "$CONSOLE" == true ]]; then
-  node "$scripts/prepare-template.cjs" "$tmp/create-vpc.json" "${BACKFILL:-false}"
+  node "$scripts/prepare-template.cjs" "$tmp/create-vpc.json" "${LEASE_STORAGE:-false}"
 fi
 deploy_args=(
   --region "$AWS_REGION"
@@ -36,7 +36,9 @@ else
   echo "Created the change set for $stack (plan only)."
 fi
 
-if [[ "$EXECUTE_CHANGE_SET" != true || "$CONSOLE" != true ]]; then exit 0; fi
+if [[ "$EXECUTE_CHANGE_SET" != true ]]; then exit 0; fi
+if [[ "${LEASE_STORAGE:-false}" == true ]]; then bash "$scripts/../fleet-storage/create-bucket.sh"; fi
+if [[ "$CONSOLE" != true ]]; then exit 0; fi
 
 installer=$(aws cloudformation describe-stacks --stack-name "$stack" --output json |
   jq -er --arg stack "$stack" --arg lease "$LEASE_ID" '
@@ -59,9 +61,24 @@ echo "${digest#sha256:}  $tmp/manifest" | sha256sum -c -
 # Configure the lease's test identity before any Migration Assistant workloads exist.
 kubectl create namespace ma --dry-run=client -o yaml | kubectl apply -f -
 runtime_user="arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-runtime/${LEASE_ID}-runtime-test"
-sed -e "s|RUNTIME_USER|$runtime_user|g" -e "s|BACKFILL_ENABLED|${BACKFILL:-false}|g" "$scripts/access.yaml" > "$tmp/access.yaml"
+# Only the exact adapter from the trusted provision checkout may run inside the console.
+python3 - "$scripts" "$runtime_user" "${BACKFILL:-false}" > "$tmp/access.yaml" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+scripts, user, enabled = sys.argv[1:]
+root = Path(scripts)
+policy = (root / "access.yaml").read_text()
+adapter = (root.parent / "fleet-backfill/run-case.py").read_text().rstrip("\n") if enabled == "true" else ""
+print(policy.replace("RUNTIME_USER", user).replace("BACKFILL_ENABLED", enabled)
+      .replace("FLEET_TEST_ADAPTER", json.dumps(adapter)))
+PYTHON
 kubectl apply -f "$tmp/access.yaml"
 policy=validatingadmissionpolicy/fleet-console-version
+if [[ "${LEASE_STORAGE:-false}" == true ]]; then
+  kubectl create serviceaccount fleet-test-storage -n ma --dry-run=client -o yaml | kubectl apply -f -
+fi
 if [[ "${BACKFILL:-false}" == true ]]; then
   bash "$scripts/../fleet-backfill/setup.sh"
 fi
