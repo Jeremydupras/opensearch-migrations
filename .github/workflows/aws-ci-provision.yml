@@ -19,7 +19,7 @@ permissions: {}
 
 jobs:
   setup:
-    name: Set up test infrastructure
+    name: Test infrastructure setup
     if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04

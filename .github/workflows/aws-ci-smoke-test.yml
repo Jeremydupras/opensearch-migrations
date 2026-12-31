@@ -32,7 +32,7 @@ jobs:
       test_sha: ${{ needs.authorize.outputs.test_sha }}
 
   create-vpc:
-    name: Create-VPC
+    name: Provision
     if: contains(fromJSON('["create-vpc-plan","create-vpc-execute","create-vpc-console"]'), inputs.pilot)
     needs: request-lease
     permissions:
