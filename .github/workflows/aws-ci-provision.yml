@@ -72,6 +72,7 @@ jobs:
             /.github/actions/fleet-lease-credentials/
             /.github/scripts/fleet-console/
             /.github/scripts/fleet-backfill/
+            /.github/scripts/fleet-tests/run-jenkins-migration-test.py
             /.github/scripts/fleet-storage/
             /deployment/k8s/charts/aggregates/testClusters/
       - name: Validate the selected search cluster images
@@ -81,7 +82,7 @@ jobs:
           SOURCE_IMAGE: ${{ inputs.source_image }}
           TARGET_IMAGE: ${{ inputs.target_image }}
           FLEET_TEST_ID: ${{ inputs.test_id }}
-        run: bash .github/scripts/fleet-backfill/setup.sh --validate
+        run: bash .github/scripts/fleet-backfill/install-search-fixtures.sh --validate
       - name: Obtain credentials for this lease
         id: session
         uses: ./.github/actions/fleet-lease-credentials
@@ -108,19 +109,19 @@ jobs:
           TARGET_IMAGE: ${{ inputs.target_image }}
           EXECUTE_CHANGE_SET: ${{ inputs.execute }}
           CONSOLE: ${{ inputs.console }}
-        run: bash .github/scripts/fleet-console/setup-lease-stack.sh
+        run: bash .github/scripts/fleet-console/test-infrastructure/provision-create-vpc-stack.sh
       - name: Prepare this cluster for user installation
         if: inputs.execute && inputs.console
         id: setup
         env: *provision-env
-        run: bash .github/scripts/fleet-console/setup-test-infrastructure.sh
+        run: bash .github/scripts/fleet-console/test-infrastructure/configure-eks-test-cluster.sh
 
       - name: Dump test pod logs after setup failure
         if: failure() && steps.setup.outcome == 'failure'
         continue-on-error: true
         timeout-minutes: 5
         env: *provision-env
-        run: bash .github/scripts/fleet-console/dump-pod-logs.sh
+        run: bash .github/scripts/fleet-console/helpers/dump-pod-logs.sh
 
   user-install:
     name: Test user installation
@@ -174,11 +175,11 @@ jobs:
         env:
           KUBECONFIG: ${{ runner.temp }}/user-kubeconfig
           DEPLOYMENT_VALUES: ${{ needs.setup.outputs.deployment_values }}
-        run: bash .github/scripts/fleet-console/install-release.sh
+        run: bash .github/scripts/fleet-console/migration-assistant/install-migration-assistant-release.sh
       - name: Dump test pod logs after installation failure
         if: failure() && steps.install.outcome == 'failure'
         continue-on-error: true
         timeout-minutes: 5
         env:
           KUBECONFIG: ${{ runner.temp }}/user-kubeconfig
-        run: bash .github/scripts/fleet-console/dump-pod-logs.sh
+        run: bash .github/scripts/fleet-console/helpers/dump-pod-logs.sh

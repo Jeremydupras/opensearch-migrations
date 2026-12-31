@@ -2,9 +2,9 @@
 set -euo pipefail
 mode=${1:?Expected delete or verify}
 [[ "$mode" == delete || "$mode" == verify ]] || exit 2
-bucket=$(bash "$(dirname "$0")/bucket-name.sh")
+bucket=$(bash "$(dirname "$0")/get-lease-bucket-name.sh")
 args=(--bucket "$bucket" --expected-bucket-owner "$ACCOUNT_ID")
-uri=$(bash "$(dirname "$0")/test-path.sh")
+uri=$(bash "$(dirname "$0")/get-test-s3-uri.sh")
 prefix=${uri#"s3://$bucket/"}
 scope=("${args[@]}" --prefix "$prefix")
 echo "Checking test data and unfinished uploads under $uri."

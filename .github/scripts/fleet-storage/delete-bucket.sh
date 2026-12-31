@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-bucket=$(bash "$(dirname "$0")/bucket-name.sh")
+bucket=$(bash "$(dirname "$0")/get-lease-bucket-name.sh")
 args=(--bucket "$bucket" --expected-bucket-owner "$ACCOUNT_ID")
 echo "Deleting the empty infrastructure bucket $bucket."
 if ! uploads=$(aws s3api list-multipart-uploads "${args[@]}" --max-uploads 1 --no-paginate --output json 2>&1); then

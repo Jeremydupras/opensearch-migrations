@@ -30,7 +30,7 @@ on:
 permissions: {}
 
 jobs:
-  check-runtime:
+  runtime:
     if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
@@ -50,7 +50,7 @@ jobs:
             /.github/actions/fleet-lease-credentials/
             /.github/scripts/fleet-storage/
             /.github/scripts/fleet-console/
-            /.github/scripts/fleet-backfill/
+            /.github/scripts/fleet-tests/
       - name: Obtain credentials for this lease
         id: session
         uses: ./.github/actions/fleet-lease-credentials
@@ -127,24 +127,24 @@ jobs:
         run: |
           set -euo pipefail
           export KUBECONFIG="$RUNNER_TEMP/console-kubeconfig"
-          stack=$(bash .github/scripts/fleet-console/resource-name.sh stack)
+          stack=$(bash .github/scripts/fleet-console/helpers/get-lease-resource-name.sh stack)
           if status=$(aws cloudformation describe-stacks --stack-name "$stack" --query 'Stacks[0].StackStatus' --output text); then
             echo "CloudFormation reports $stack is $status."
           fi
-          cluster=$(bash .github/scripts/fleet-console/resource-name.sh cluster)
+          cluster=$(bash .github/scripts/fleet-console/helpers/get-lease-resource-name.sh cluster)
           aws eks update-kubeconfig --name "$cluster" --alias "$cluster"
           expected="arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-runtime/${LEASE_ID}-runtime-test"
           kubectl auth whoami -o json | jq -e --arg user "$expected" '.status.userInfo.username == $user' >/dev/null
           if [[ "$BACKFILL" == true || "$FLEET_TEST_ID" == cdc-0040 ]]; then
-            FLEET_S3_BUCKET=$(bash .github/scripts/fleet-storage/bucket-name.sh)
-            FLEET_S3_URI=$(bash .github/scripts/fleet-storage/test-path.sh)
+            FLEET_S3_BUCKET=$(bash .github/scripts/fleet-storage/get-lease-bucket-name.sh)
+            FLEET_S3_URI=$(bash .github/scripts/fleet-storage/get-test-s3-uri.sh)
             export FLEET_S3_BUCKET FLEET_S3_URI
             echo "Test $FLEET_TEST_ID uses $FLEET_S3_URI."
             echo "Running $FLEET_TEST_ID against its prepared source and target."
-            bash .github/scripts/fleet-backfill/check.sh
+            bash .github/scripts/fleet-tests/run-migration-test-in-console.sh
           else
             echo "Running console --version in ma/migration-console-0."
-            bash .github/scripts/fleet-console/check.sh
+            bash .github/scripts/fleet-tests/check-console-version.sh
           fi
       - name: Refresh runtime credentials to read the failed test's logs
         if: failure() && steps.test.outcome == 'failure'
@@ -163,7 +163,7 @@ jobs:
           AWS_SESSION_TOKEN: ${{ steps.diagnostics.outputs.AWS_SESSION_TOKEN }}
           AWS_REGION: us-east-1
           KUBECONFIG: ${{ runner.temp }}/console-kubeconfig
-        run: bash .github/scripts/fleet-console/dump-pod-logs.sh
+        run: bash .github/scripts/fleet-console/helpers/dump-pod-logs.sh
       - name: Wait for the release job in this run attempt
         if: ${{ !inputs.check_deployment }}
         env:
