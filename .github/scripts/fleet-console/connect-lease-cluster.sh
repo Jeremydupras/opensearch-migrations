@@ -5,7 +5,7 @@ phase=${1:?Expected setup or cleanup}
 [[ "$phase" == setup || "$phase" == cleanup ]] || exit 2
 : "${KUBECONFIG:?Expected a lease-specific kubeconfig}"
 stack="MA-ekscvpc-${LEASE_ID}-$AWS_REGION"
-cluster="migration-eks-cluster-${LEASE_ID#L}-$AWS_REGION"
+cluster=$(bash "$(dirname "$0")/cluster-name.sh")
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 if ! aws cloudformation describe-stacks --stack-name "$stack" --output json > "$tmp/stack" 2>"$tmp/error"; then

@@ -1,0 +1,58 @@
+name: Run one EKS test on its leased cluster
+
+on:
+  workflow_call:
+    inputs:
+      test_id:
+        type: string
+        required: true
+      lease:
+        type: string
+        required: true
+      test_sha:
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  provision:
+    permissions: &setup-permissions
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/aws-ci-provision.yml
+    with:
+      scope: cluster
+      test_id: ${{ inputs.test_id }}
+      lease: ${{ inputs.lease }}
+      backfill: ${{ inputs.test_id == 'backfill-0001' }}
+      cdc: ${{ inputs.test_id == 'cdc-0040' }}
+      execute: true
+      console: true
+
+  runtime:
+    needs: provision
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/aws-ci-runtime.yml
+    with:
+      parallel_clusters: true
+      lease: ${{ inputs.lease }}
+      test_sha: ${{ inputs.test_sha }}
+      test_id: ${{ inputs.test_id }}
+      check_deployment: true
+      console: true
+      backfill: ${{ inputs.test_id == 'backfill-0001' }}
+
+  cleanup:
+    needs: [provision, runtime]
+    if: always()
+    permissions: *setup-permissions
+    uses: ./.github/workflows/aws-ci-cleanup.yml
+    with:
+      scope: cluster
+      test_id: ${{ inputs.test_id }}
+      lease: ${{ inputs.lease }}
+      console: true

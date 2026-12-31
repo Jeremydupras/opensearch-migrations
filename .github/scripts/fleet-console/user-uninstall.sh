@@ -9,6 +9,9 @@ pv=$(bound_volume)
 echo "Uninstalling Helm release ma and waiting for its cleanup hooks."
 helm uninstall ma --namespace ma --ignore-not-found --wait --timeout 15m
 echo "Helm uninstall completed."
+# The StatefulSet can disappear while Kubernetes is still terminating its console pod.
+echo "Waiting for the console pod to finish terminating."
+kubectl wait --namespace ma --for=delete pod/migration-console-0 --timeout=3m
 
 # A partial installation may have bound its claim while the uninstall hooks ran.
 if [[ -z "$pv" ]]; then pv=$(bound_volume); fi

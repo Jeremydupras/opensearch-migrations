@@ -78,4 +78,38 @@ if (process.argv[3] === 'true') {
   const { Properties, DependsOn, Type } = resources.EKSInfraMigrationConsolePodIdentityAssociationBCF7460B;
   resources.FleetTestStorageIdentity = { Type, DependsOn, Properties: { ...Properties, ServiceAccount: 'fleet-test-storage' } };
 }
+if (process.argv[4] === 'parallel') {
+  // Keep the VPC, roles and bucket shared. Kubernetes access, pod identity and Auto Mode nodes belong to each cluster.
+  const baseName = 'migration-eks-cluster-${Stage}-${AWS::Region}';
+  const clusterArn = 'arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/';
+  const trust = resources.EKSInfraMigrationsPodIdentityRole873942CE.Properties.AssumeRolePolicyDocument.Statement[0];
+  trust.Condition.StringEquals['aws:RequestTag/eks-cluster-arn'] = [sub(clusterArn + baseName + '-2'), sub(clusterArn + baseName + '-3')];
+  const pods = Object.values(resources).filter(resource =>
+    resource.Type === 'AWS::EKS::PodIdentityAssociation' &&
+    trust.Condition.StringEquals['aws:RequestTag/kubernetes-service-account'].includes(resource.Properties.ServiceAccount));
+  for (const slot of [2, 3]) {
+    const id = 'FleetCluster' + slot;
+    const name = baseName + '-' + slot;
+    const ref = { Ref: id };
+    resources[id] = { Type: 'AWS::EKS::Cluster', Properties: { ...resources[cluster].Properties, Name: sub(name) } };
+    for (const access of ['FleetInstallerAccess', 'FleetConsoleAccess', 'EKSInfraMigrationsEKSClusterAccountReadonlyAccess3FCE8696']) {
+      resources[access + slot] = { Type: 'AWS::EKS::AccessEntry', Properties: { ...resources[access].Properties, ClusterName: ref } };
+    }
+    for (const { Properties } of pods) {
+      const service = Properties.ServiceAccount.replaceAll('-', '');
+      resources[id + service] = { Type: 'AWS::EKS::PodIdentityAssociation', Properties: { ...Properties, ClusterName: ref } };
+    }
+    for (const resource of Object.values(resources)) {
+      const tags = resource.Properties?.Tags;
+      if (Array.isArray(tags) && tags.some(t => t.Value === 'shared' && t.Key?.['Fn::Join']?.[1]?.[0] === 'kubernetes.io/cluster/migration-eks-cluster-')) {
+        tags.push({ Key: sub('kubernetes.io/cluster/' + name), Value: 'shared' });
+      }
+    }
+  }
+  // CDK path annotations are diagnostic metadata. Keep direct CloudFormation uploads below 51,200 bytes.
+  for (const resource of Object.values(resources)) {
+    if (resource.Metadata) delete resource.Metadata['aws:cdk:path'];
+    if (resource.Metadata && !Object.keys(resource.Metadata).length) delete resource.Metadata;
+  }
+}
 fs.writeFileSync(path, JSON.stringify(template));

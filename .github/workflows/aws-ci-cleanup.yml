@@ -6,6 +6,14 @@ on:
         description: Remove the shared S3 bucket for this lease
         type: boolean
         default: false
+      scope:
+        description: Clean the whole smoke test, one test cluster, or the shared lease infrastructure
+        type: string
+        default: all
+      test_id:
+        description: Cluster and fixture to clean
+        type: string
+        default: create-vpc
       cdc:
         description: Include Jenkins end-to-end capture and replay (0040)
         type: boolean
@@ -28,11 +36,13 @@ env:
   LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
   ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
   AWS_REGION: us-east-1
+  FLEET_TEST_ID: ${{ inputs.test_id }}
+  FLEET_LAYOUT: ${{ inputs.scope == 'cluster' && 'parallel' || 'single' }}
 
 jobs:
   user-cleanup:
     name: Test user cleanup
-    if: inputs.console && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+    if: inputs.scope != 'shared' && inputs.console && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -90,19 +100,19 @@ jobs:
         env: *session
         run: bash .github/scripts/fleet-console/verify-user-uninstall.sh
       - name: Remove and verify backfill snapshot data
-        if: ${{ !cancelled() && steps.identity.outcome == 'success' && inputs.backfill }}
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' && (inputs.test_id == 'backfill-0001' || inputs.backfill) }}
         env: *session
         run: FLEET_TEST_ID=backfill-0001 bash .github/scripts/fleet-storage/delete-test-data.sh
 
       - name: Remove and verify CDC snapshot and replay data
-        if: ${{ !cancelled() && steps.identity.outcome == 'success' && inputs.cdc }}
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' && (inputs.test_id == 'cdc-0040' || inputs.cdc) }}
         env: *session
         run: FLEET_TEST_ID=cdc-0040 bash .github/scripts/fleet-storage/delete-test-data.sh
 
   infrastructure-cleanup:
-    name: Test infrastructure cleanup
+    name: Test cluster infrastructure cleanup
     needs: user-cleanup
-    if: always() && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+    if: always() && inputs.scope != 'shared' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -113,11 +123,11 @@ jobs:
       - *identity
       - *connect
       - name: Remove the backfill source, target and configuration
-        if: inputs.backfill && steps.cluster.outputs.connected == 'true'
+        if: (inputs.test_id == 'backfill-0001' || inputs.backfill) && steps.cluster.outputs.connected == 'true'
         env: *session
         run: FLEET_TEST_ID=backfill-0001 bash .github/scripts/fleet-backfill/cleanup.sh
       - name: Remove the CDC source, target and configuration
-        if: ${{ !cancelled() && inputs.cdc && steps.cluster.outputs.connected == 'true' }}
+        if: ${{ !cancelled() && (inputs.test_id == 'cdc-0040' || inputs.cdc) && steps.cluster.outputs.connected == 'true' }}
         env: *session
         run: FLEET_TEST_ID=cdc-0040 bash .github/scripts/fleet-backfill/cleanup.sh
       - name: Remove the test namespace and access configuration
@@ -129,6 +139,19 @@ jobs:
           kubectl delete namespace ma --ignore-not-found --wait --timeout=5m
           kubectl delete validatingadmissionpolicybinding fleet-console-version --ignore-not-found
           kubectl delete validatingadmissionpolicy fleet-console-version --ignore-not-found
+
+  shared-cleanup:
+    name: Delete and verify the lease infrastructure
+    needs: infrastructure-cleanup
+    if: always() && inputs.scope != 'cluster' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+    environment: migrations-ci-pool-1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions: *permissions
+    steps:
+      - *checkout
+      - *credentials
+      - *identity
       - name: Delete the lease bucket after user cleanup
         if: ${{ !cancelled() && steps.identity.outcome == 'success' && (inputs.lease_storage || inputs.backfill || inputs.cdc) }}
         env: *session
