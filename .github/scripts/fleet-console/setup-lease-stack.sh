@@ -11,14 +11,14 @@ scripts=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 stage=${LEASE_ID#L}
-stack="MA-ekscvpc-${LEASE_ID}-$AWS_REGION"
+stack=$(bash "$(dirname "$0")/resource-name.sh" stack)
 
 url=https://github.com/opensearch-project/opensearch-migrations/releases/download/3.4.2
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
   --retry 2 "$url/Migration-Assistant-Infra-Create-VPC-eks.template.json" --output "$tmp/create-vpc.json"
 echo "c86e9921534c8b3950a2180b5d6d18a775abca31893968604b3d0826fc7d8dc4  $tmp/create-vpc.json" | sha256sum -c -
 if [[ "$CONSOLE" == true ]]; then
-  node "$scripts/prepare-template.cjs" "$tmp/create-vpc.json" "${LEASE_STORAGE:-false}" "${FLEET_LAYOUT:-single}"
+  node "$scripts/prepare-template.cjs" "$tmp/create-vpc.json" "${LEASE_STORAGE:-false}" "$(bash "$scripts/resource-name.sh" slot)"
 fi
 deploy_args=(
   --region "$AWS_REGION"

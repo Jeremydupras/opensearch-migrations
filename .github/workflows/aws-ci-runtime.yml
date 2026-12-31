@@ -145,19 +145,19 @@ jobs:
             exit 1
           fi
           export KUBECONFIG="$RUNNER_TEMP/console-kubeconfig"
-          stack="MA-ekscvpc-${LEASE_ID}-$AWS_REGION"
+          stack=$(bash .github/scripts/fleet-console/resource-name.sh stack)
           if status=$(aws cloudformation describe-stacks --stack-name "$stack" --query 'Stacks[0].StackStatus' --output text); then
             echo "CloudFormation reports $stack is $status."
           fi
-          cluster=$(bash .github/scripts/fleet-console/cluster-name.sh)
+          cluster=$(bash .github/scripts/fleet-console/resource-name.sh cluster)
           aws eks update-kubeconfig --name "$cluster" --alias "$cluster"
           expected="arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-runtime/${LEASE_ID}-runtime-test"
           kubectl auth whoami -o json | jq -e --arg user "$expected" '.status.userInfo.username == $user' >/dev/null
-          FLEET_S3_BUCKET=$(bash .github/scripts/fleet-storage/bucket-name.sh)
-          FLEET_S3_URI=$(bash .github/scripts/fleet-storage/test-path.sh)
-          export FLEET_S3_BUCKET FLEET_S3_URI
-          echo "Test $FLEET_TEST_ID uses $FLEET_S3_URI."
           if [[ "$BACKFILL" == true || "$FLEET_TEST_ID" == cdc-0040 ]]; then
+            FLEET_S3_BUCKET=$(bash .github/scripts/fleet-storage/bucket-name.sh)
+            FLEET_S3_URI=$(bash .github/scripts/fleet-storage/test-path.sh)
+            export FLEET_S3_BUCKET FLEET_S3_URI
+            echo "Test $FLEET_TEST_ID uses $FLEET_S3_URI."
             echo "Running $FLEET_TEST_ID against its prepared source and target."
             bash test-revision/.github/scripts/fleet-backfill/check.sh
           else

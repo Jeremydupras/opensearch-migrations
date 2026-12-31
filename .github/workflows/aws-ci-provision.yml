@@ -3,7 +3,7 @@ on:
   workflow_call:
     inputs:
       scope:
-        description: Set up the whole smoke test, the shared lease stack, or a test cluster in that stack
+        description: Select single-cluster smoke or parallel per-test infrastructure
         type: string
         default: all
       test_id:
@@ -11,7 +11,7 @@ on:
         type: string
         default: create-vpc
       lease_storage:
-        description: Prepare or remove the shared S3 bucket for this lease
+        description: Prepare an S3 bucket for this test
         type: boolean
         default: false
       cdc:
@@ -70,7 +70,6 @@ jobs:
           lease: ${{ inputs.lease }}
           api-url: ${{ vars.FLEET_LEASE_API_URL }}
       - name: Create the leased infrastructure stack
-        if: inputs.scope != 'cluster'
         env: &provision-env
           AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
@@ -88,13 +87,13 @@ jobs:
           CONSOLE: ${{ inputs.console }}
         run: bash .github/scripts/fleet-console/setup-lease-stack.sh
       - name: Prepare this cluster for user installation
-        if: inputs.execute && inputs.console && inputs.scope != 'shared'
+        if: inputs.execute && inputs.console
         id: setup
         env: *provision-env
         run: bash .github/scripts/fleet-console/setup-test-infrastructure.sh
 
       - name: Hand the prepared chart and values to the installation test
-        if: inputs.execute && inputs.console && inputs.scope != 'shared'
+        if: inputs.execute && inputs.console
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ma-install-${{ github.run_attempt }}-${{ inputs.test_id }}
@@ -105,7 +104,7 @@ jobs:
   user-install:
     name: Test user installation
     needs: setup
-    if: inputs.execute && inputs.console && inputs.scope != 'shared'
+    if: inputs.execute && inputs.console
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
     timeout-minutes: 45

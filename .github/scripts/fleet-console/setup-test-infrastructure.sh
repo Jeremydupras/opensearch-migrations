@@ -12,7 +12,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 export KUBECONFIG="$tmp/kubeconfig" DOCKER_CONFIG="$tmp/docker"
 stage=${LEASE_ID#L}
-cluster=$(bash "$scripts/cluster-name.sh")
+cluster=$(bash "$scripts/resource-name.sh" cluster)
 
 url=https://github.com/opensearch-project/opensearch-migrations/releases/download/3.4.2
 installer=$(bash "$scripts/connect-lease-cluster.sh" setup)

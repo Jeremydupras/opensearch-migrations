@@ -3,11 +3,11 @@ on:
   workflow_call:
     inputs:
       lease_storage:
-        description: Remove the shared S3 bucket for this lease
+        description: Remove the S3 bucket for this test
         type: boolean
         default: false
       scope:
-        description: Clean the whole smoke test, one test cluster, or the shared lease infrastructure
+        description: Clean one test (cluster), verify the whole lease (verify), or do both (all)
         type: string
         default: all
       test_id:
@@ -42,7 +42,7 @@ env:
 jobs:
   user-cleanup:
     name: Test user cleanup
-    if: inputs.scope != 'shared' && inputs.console && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+    if: inputs.scope != 'verify' && inputs.console && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -112,7 +112,7 @@ jobs:
   infrastructure-cleanup:
     name: Test cluster infrastructure cleanup
     needs: user-cleanup
-    if: always() && inputs.scope != 'shared' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+    if: always() && inputs.scope != 'verify' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -140,10 +140,10 @@ jobs:
           kubectl delete validatingadmissionpolicybinding fleet-console-version --ignore-not-found
           kubectl delete validatingadmissionpolicy fleet-console-version --ignore-not-found
 
-  shared-cleanup:
-    name: Delete and verify the lease infrastructure
+  stack-cleanup:
+    name: Delete test infrastructure
     needs: infrastructure-cleanup
-    if: always() && inputs.scope != 'cluster' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+    if: always() && inputs.scope != 'verify' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -159,10 +159,19 @@ jobs:
       - name: Delete the test stack and wait for CloudFormation
         if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
         env: *session
-        run: python3 .github/scripts/fleet-console/stack_progress.py delete "MA-ekscvpc-${LEASE_ID}-$AWS_REGION"
+        run: python3 .github/scripts/fleet-console/stack_progress.py delete "$(bash .github/scripts/fleet-console/resource-name.sh stack)"
 
+  verify:
+    name: Verify the leased account
+    needs: stack-cleanup
+    if: always() && inputs.scope != 'cluster' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+    environment: migrations-ci-pool-1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
       - name: Verify the leased account before release
-        if: ${{ !cancelled() && steps.session.outcome == 'success' }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           FLEET_API: ${{ vars.FLEET_LEASE_API_URL }}

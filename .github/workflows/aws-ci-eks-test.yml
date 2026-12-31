@@ -53,6 +53,7 @@ jobs:
     uses: ./.github/workflows/aws-ci-cleanup.yml
     with:
       scope: cluster
+      lease_storage: ${{ inputs.test_id != 'create-vpc' }}
       test_id: ${{ inputs.test_id }}
       lease: ${{ inputs.lease }}
       console: true

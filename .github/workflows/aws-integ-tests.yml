@@ -29,23 +29,9 @@ jobs:
     with:
       test_sha: ${{ needs.authorize.outputs.test_sha }}
 
-  shared-infrastructure:
-    name: Shared lease infrastructure
-    needs: request-lease
-    permissions: &setup-permissions
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/aws-ci-provision.yml
-    with:
-      scope: shared
-      lease: ${{ needs.request-lease.outputs.lease }}
-      lease_storage: true
-      execute: true
-      console: true
-
   eks-tests:
     name: ${{ matrix.name }}
-    needs: [authorize, request-lease, shared-infrastructure]
+    needs: [authorize, request-lease]
     strategy:
       fail-fast: false
       matrix:
@@ -64,14 +50,15 @@ jobs:
       test_sha: ${{ needs.authorize.outputs.test_sha }}
 
   cleanup:
-    name: Clean up lease
-    needs: [request-lease, shared-infrastructure, eks-tests]
+    name: Verify lease cleanup
+    needs: [request-lease, eks-tests]
     if: always() && needs.request-lease.result == 'success' && needs.request-lease.outputs.lease != ''
-    permissions: *setup-permissions
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/aws-ci-cleanup.yml
     with:
-      scope: shared
-      lease_storage: true
+      scope: verify
       lease: ${{ needs.request-lease.outputs.lease }}
 
   release:
