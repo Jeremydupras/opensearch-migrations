@@ -2,6 +2,10 @@ name: Set up and test the Create-VPC deployment
 on:
   workflow_call:
     inputs:
+      lease_storage:
+        description: Prepare or remove the shared S3 bucket for this lease
+        type: boolean
+        default: false
       backfill:
         description: Include Jenkins single-document backfill (0001)
         type: boolean
@@ -45,6 +49,7 @@ jobs:
             /.github/actions/fleet-lease-credentials/
             /.github/scripts/fleet-console/
             /.github/scripts/fleet-backfill/
+            /.github/scripts/fleet-storage/
             /deployment/k8s/charts/aggregates/testClusters/
       - name: Obtain credentials for this lease
         id: session
@@ -63,6 +68,7 @@ jobs:
           LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
           CACHE_REGISTRY: ${{ vars.FLEET_IMAGE_CACHE_REGISTRY }}
           BACKFILL: ${{ inputs.backfill }}
+          LEASE_STORAGE: ${{ inputs.lease_storage || inputs.backfill }}
           EXECUTE_CHANGE_SET: ${{ inputs.execute }}
           CONSOLE: ${{ inputs.console }}
         run: bash .github/scripts/fleet-console/setup-test-infrastructure.sh

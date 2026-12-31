@@ -1,13 +1,26 @@
 # Ephemeral, ClusterIP-only test fixtures on the leased EKS cluster's general-purpose nodes.
 useDedicatedKarpenterPool: false
+nginxFrontend:
+  name: backfill-0001-nginx
 source:
+  clusterName: backfill-0001-source
+  masterService: backfill-0001-source-master
+  extraVolumes:
+    - {name: es-plugins, emptyDir: {}}
+    - {name: es-keystore, emptyDir: {}}
+    - {name: nginx-tmp, emptyDir: {}}
+    - {name: nginx-conf, configMap: {name: backfill-0001-nginx-conf}}
+    - {name: nginx-auth, secret: {secretName: backfill-0001-nginx-auth, optional: true}}
+    - {name: nginx-tls, secret: {secretName: backfill-0001-nginx-tls, optional: true}}
   rbac:
-    serviceAccountName: fleet-backfill-source
+    serviceAccountName: fleet-test-storage
   nodeAffinity: null
   tolerations: []
   persistence:
     enabled: false
 target:
+  clusterName: backfill-0001-target
+  masterService: backfill-0001-target-master
   nodeAffinity: null
   tolerations: []
   image:

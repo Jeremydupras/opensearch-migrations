@@ -51,6 +51,7 @@ jobs:
       id-token: write
     uses: ./.github/workflows/aws-ci-runtime.yml
     with:
+      test_id: create-vpc
       lease: ${{ needs.request-lease.outputs.lease }}
       test_sha: ${{ needs.authorize.outputs.test_sha }}
       check_deployment: true
@@ -58,7 +59,9 @@ jobs:
 
   single-document-backfill:
     name: Single-document backfill (0001)
-    needs: [authorize, request-lease, provision]
+    # The Jenkins harness resets migration CRs across the shared ma namespace.
+    needs: [authorize, request-lease, provision, create-vpc]
+    if: ${{ !cancelled() && needs.provision.result == 'success' }}
     permissions:
       actions: read
       contents: read
@@ -70,6 +73,7 @@ jobs:
       check_deployment: true
       console: true
       backfill: true
+      test_id: backfill-0001
 
   cleanup:
     needs: [request-lease, provision, create-vpc, single-document-backfill]

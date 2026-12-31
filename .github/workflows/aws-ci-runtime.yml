@@ -2,6 +2,10 @@ name: Check a fleet runtime session
 on:
   workflow_call:
     inputs:
+      test_id:
+        description: Stable fixture and S3 namespace for this test
+        type: string
+        default: create-vpc
       backfill:
         description: Include Jenkins single-document backfill (0001)
         type: boolean
@@ -43,6 +47,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/actions/fleet-lease-credentials/
+            /.github/scripts/fleet-storage/
             /.github/scripts/fleet-console/
       - name: Obtain credentials for this lease
         id: session
@@ -115,7 +120,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/scripts/fleet-console/check.sh
-            /.github/scripts/fleet-backfill/check.sh
+            /.github/scripts/fleet-backfill/
       - name: Run the selected test and report its exit status
         if: inputs.console && inputs.check_deployment
         env:
@@ -125,6 +130,7 @@ jobs:
           AWS_REGION: us-east-1
           ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
           LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
+          FLEET_TEST_ID: ${{ inputs.test_id }}
           BACKFILL: ${{ inputs.backfill }}
           TEST_SHA: ${{ inputs.test_sha }}
         run: |
@@ -142,6 +148,10 @@ jobs:
           aws eks update-kubeconfig --name "$cluster" --alias "$cluster"
           expected="arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-runtime/${LEASE_ID}-runtime-test"
           kubectl auth whoami -o json | jq -e --arg user "$expected" '.status.userInfo.username == $user' >/dev/null
+          FLEET_S3_BUCKET=$(bash .github/scripts/fleet-storage/bucket-name.sh)
+          FLEET_S3_URI=$(bash .github/scripts/fleet-storage/test-path.sh)
+          export FLEET_S3_BUCKET FLEET_S3_URI
+          echo "Test $FLEET_TEST_ID uses $FLEET_S3_URI."
           if [[ "$BACKFILL" == true ]]; then
             echo "Running Jenkins 0001 against the prepared source and target."
             bash test-revision/.github/scripts/fleet-backfill/check.sh

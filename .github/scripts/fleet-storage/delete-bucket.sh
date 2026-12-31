@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-bucket="migrations-default-${ACCOUNT_ID}-${LEASE_ID#L}-$AWS_REGION"
+bucket=$(bash "$(dirname "$0")/bucket-name.sh")
 args=(--bucket "$bucket" --expected-bucket-owner "$ACCOUNT_ID")
-echo "Emptying and deleting the snapshot bucket $bucket."
+echo "Emptying and deleting the lease bucket $bucket."
 if ! objects=$(aws s3api list-objects-v2 "${args[@]}" --no-paginate --output json 2>&1); then
   if [[ "$objects" == *"(NoSuchBucket)"* ]]; then exit 0; fi
   echo "$objects" >&2

@@ -30,7 +30,10 @@ bound_volume() {
 }
 pv=$(bound_volume)
 if [[ "${BACKFILL:-false}" == true ]]; then
-  helm uninstall fleet-backfill -n ma --ignore-not-found --wait --timeout 10m
+  helm uninstall backfill-0001 -n ma --ignore-not-found --wait --timeout 10m
+  kubectl delete configmap -n ma --ignore-not-found \
+    source-elasticsearch-7-10-backfill-0001-migration-config \
+    target-opensearch-2-19-backfill-0001-migration-config fleet-backfill-0001-storage
 fi
 echo "Uninstalling Helm release ma and waiting for its cleanup hooks."
 helm uninstall ma --namespace ma --ignore-not-found --wait --timeout 15m
