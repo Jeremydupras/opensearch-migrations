@@ -2,8 +2,20 @@ name: Set up and test the Create-VPC deployment
 on:
   workflow_call:
     inputs:
+      scope:
+        description: Select single-cluster smoke or parallel per-test infrastructure
+        type: string
+        default: all
+      test_id:
+        description: Cluster and fixture to prepare
+        type: string
+        default: create-vpc
       lease_storage:
-        description: Prepare or remove the shared S3 bucket for this lease
+        description: Prepare an S3 bucket for this test
+        type: boolean
+        default: false
+      cdc:
+        description: Include Jenkins end-to-end capture and replay (0040)
         type: boolean
         default: false
       backfill:
@@ -57,9 +69,8 @@ jobs:
         with:
           lease: ${{ inputs.lease }}
           api-url: ${{ vars.FLEET_LEASE_API_URL }}
-      - name: Set up the leased test environment
-        id: setup
-        env:
+      - name: Create the leased infrastructure stack
+        env: &provision-env
           AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
           AWS_SESSION_TOKEN: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
@@ -67,17 +78,25 @@ jobs:
           ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
           LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
           CACHE_REGISTRY: ${{ vars.FLEET_IMAGE_CACHE_REGISTRY }}
+          CDC: ${{ inputs.cdc }}
+          FLEET_TEST_ID: ${{ inputs.backfill && 'backfill-0001' || inputs.cdc && 'cdc-0040' || inputs.test_id }}
+          FLEET_LAYOUT: ${{ inputs.scope != 'all' && 'parallel' || 'single' }}
           BACKFILL: ${{ inputs.backfill }}
-          LEASE_STORAGE: ${{ inputs.lease_storage || inputs.backfill }}
+          LEASE_STORAGE: ${{ inputs.lease_storage || inputs.backfill || inputs.cdc }}
           EXECUTE_CHANGE_SET: ${{ inputs.execute }}
           CONSOLE: ${{ inputs.console }}
+        run: bash .github/scripts/fleet-console/setup-lease-stack.sh
+      - name: Prepare this cluster for user installation
+        if: inputs.execute && inputs.console
+        id: setup
+        env: *provision-env
         run: bash .github/scripts/fleet-console/setup-test-infrastructure.sh
 
       - name: Hand the prepared chart and values to the installation test
         if: inputs.execute && inputs.console
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ma-install-${{ github.run_attempt }}
+          name: ma-install-${{ github.run_attempt }}-${{ inputs.test_id }}
           path: ${{ runner.temp }}/ma-install/
           if-no-files-found: error
           retention-days: 1
@@ -111,7 +130,7 @@ jobs:
       - name: Download the chart and deployment values from setup
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ma-install-${{ github.run_attempt }}
+          name: ma-install-${{ github.run_attempt }}-${{ inputs.test_id }}
           path: ${{ runner.temp }}/ma-install
       - name: Connect to the prepared EKS cluster
         env:

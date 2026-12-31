@@ -1,7 +1,16 @@
-"""Run the release's Jenkins test with this test's fixture config maps."""
+"""Run one released Jenkins case against the lease's prepared fixtures."""
+import json
+import subprocess
 import sys
+from pathlib import Path
 
 import pytest
+
+SUITE = Path("/root/lib/integ_test")
+CASES = {
+    "backfill-0001": ("0001", "Test0001SingleDocumentBackfill"),
+    "cdc-0040": ("0040", "Test0040CdcFullE2eSimpleBulk"),
+}
 
 
 class FleetFixtures:
@@ -11,7 +20,19 @@ class FleetFixtures:
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_call(self, item):
         case = item.funcargs["test_case"]
-        case.parameters["snapshot-configmap"] = f"fleet-{self.test_id}-storage"
+        storage = f"fleet-{self.test_id}-storage"
+        case.parameters["snapshot-configmap"] = storage
+        if self.test_id == "cdc-0040":
+            # The release otherwise sends replay tuples to the root-level tuples/ prefix.
+            config = json.loads(subprocess.check_output([
+                "kubectl", "-n", case.argo_service.namespace, "get", "configmap", storage, "-o", "json",
+            ]))["data"]
+            case.parameters["replayer-config-overrides"] = {
+                "tupleOutput": {
+                    "type": "s3", "bucket": config["BUCKET_NAME"], "region": config["AWS_REGION"],
+                    "prefix": f"tests/{self.test_id}/tuples/",
+                }
+            }
         find_cluster = case.argo_service.get_cluster_from_configmap
 
         def find_fixture(prefix):
@@ -24,5 +45,29 @@ class FleetFixtures:
         case.argo_service.get_cluster_from_configmap = find_fixture
 
 
+def run(test_id):
+    number, expected_class = CASES[test_id]
+    run_id = f"fleet-{number}"
+    report = SUITE / "results" / run_id / "test_report.json"
+    report.unlink(missing_ok=True)
+    args = [str(SUITE / "integ_test/ma_workflow_test.py"), f"--test_ids={number}",
+            "--source_version=ES_7.10", "--target_version=OS_2.19", "--reuse_clusters",
+            f"--unique_id={run_id}", "-s"]
+    if test_id == "cdc-0040":
+        args.append("--capture_proxy_service_type=ClusterIP")
+    result = pytest.main(args, plugins=[FleetFixtures(test_id)])
+    if result:
+        return result
+
+    # pytest can exit successfully when its version filter skips the requested case.
+    data = json.loads(report.read_text())
+    summary = data["summary"]
+    if ([summary[key] for key in ("expected", "passed", "failed")] != [1, 1, 0]
+            or [(test["name"], test["result"]) for test in data["tests"]] != [(expected_class, "passed")]):
+        raise RuntimeError(f"Jenkins {number} did not report exactly one passing {expected_class}: {summary}")
+    print(f"Jenkins {number} passed ({expected_class}).")
+    return 0
+
+
 if __name__ == "__main__":
-    sys.exit(pytest.main(sys.argv[2:], plugins=[FleetFixtures(sys.argv[1])]))
+    sys.exit(run(sys.argv[1]))

@@ -29,62 +29,37 @@ jobs:
     with:
       test_sha: ${{ needs.authorize.outputs.test_sha }}
 
-  provision:
-    name: Provision
-    needs: request-lease
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/aws-ci-provision.yml
-    with:
-      lease: ${{ needs.request-lease.outputs.lease }}
-      backfill: true
-      execute: true
-      console: true
-
-  create-vpc:
-    name: Create-VPC console
-    needs: [authorize, request-lease, provision]
+  eks-tests:
+    name: ${{ matrix.name }}
+    needs: [authorize, request-lease]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {test_id: create-vpc, name: eks-cfn-create-vpc-test}
+          - {test_id: backfill-0001, name: eks-integ-test}
+          - {test_id: cdc-0040, name: eks-cdc-full-e2e-test}
     permissions:
       actions: read
       contents: read
       id-token: write
-    uses: ./.github/workflows/aws-ci-runtime.yml
+    uses: ./.github/workflows/aws-ci-eks-test.yml
     with:
-      test_id: create-vpc
+      test_id: ${{ matrix.test_id }}
       lease: ${{ needs.request-lease.outputs.lease }}
       test_sha: ${{ needs.authorize.outputs.test_sha }}
-      check_deployment: true
-      console: true
-
-  single-document-backfill:
-    name: Single-document backfill (0001)
-    # The sibling console check only reads the version. Backfill owns the migration reset in ma.
-    needs: [authorize, request-lease, provision]
-    permissions:
-      actions: read
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/aws-ci-runtime.yml
-    with:
-      lease: ${{ needs.request-lease.outputs.lease }}
-      test_sha: ${{ needs.authorize.outputs.test_sha }}
-      check_deployment: true
-      console: true
-      backfill: true
-      test_id: backfill-0001
 
   cleanup:
-    needs: [request-lease, provision, create-vpc, single-document-backfill]
+    name: Verify lease cleanup
+    needs: [request-lease, eks-tests]
     if: always() && needs.request-lease.result == 'success' && needs.request-lease.outputs.lease != ''
     permissions:
       contents: read
       id-token: write
     uses: ./.github/workflows/aws-ci-cleanup.yml
     with:
-      backfill: true
+      scope: verify
       lease: ${{ needs.request-lease.outputs.lease }}
-      console: true
 
   release:
     needs: [request-lease, cleanup]

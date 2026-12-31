@@ -12,34 +12,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 export KUBECONFIG="$tmp/kubeconfig" DOCKER_CONFIG="$tmp/docker"
 stage=${LEASE_ID#L}
-cluster="migration-eks-cluster-$stage-$AWS_REGION"
-stack="MA-ekscvpc-${LEASE_ID}-$AWS_REGION"
+cluster=$(bash "$scripts/resource-name.sh" cluster)
 
 url=https://github.com/opensearch-project/opensearch-migrations/releases/download/3.4.2
-curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-  --retry 2 "$url/Migration-Assistant-Infra-Create-VPC-eks.template.json" --output "$tmp/create-vpc.json"
-echo "c86e9921534c8b3950a2180b5d6d18a775abca31893968604b3d0826fc7d8dc4  $tmp/create-vpc.json" | sha256sum -c -
-if [[ "$CONSOLE" == true ]]; then
-  node "$scripts/prepare-template.cjs" "$tmp/create-vpc.json" "${LEASE_STORAGE:-false}"
-fi
-deploy_args=(
-  --region "$AWS_REGION"
-  --template-file "$tmp/create-vpc.json"
-  --parameter-overrides "Stage=$stage" AvailabilityZoneCount=3
-  --tags "fleet-lease-id=${LEASE_ID}" "fleet-stage=${LEASE_ID#L}"
-  --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM
-)
-if [[ "$EXECUTE_CHANGE_SET" == true ]]; then
-  python3 "$scripts/stack_progress.py" deploy "$stack" "${deploy_args[@]}"
-else
-  aws cloudformation deploy --stack-name "$stack" "${deploy_args[@]}" --no-execute-changeset
-  echo "Created the change set for $stack (plan only)."
-fi
-
-if [[ "$EXECUTE_CHANGE_SET" != true ]]; then exit 0; fi
-if [[ "${LEASE_STORAGE:-false}" == true ]]; then bash "$scripts/../fleet-storage/create-bucket.sh"; fi
-if [[ "$CONSOLE" != true ]]; then exit 0; fi
-
 installer=$(bash "$scripts/connect-lease-cluster.sh" setup)
 
 [[ "$CACHE_REGISTRY" =~ ^[0-9]{12}\.dkr\.ecr\.us-east-1\.amazonaws\.com$ ]] || { echo "::error::Unexpected ECR cache registry"; exit 1; }
@@ -56,16 +31,16 @@ echo "${digest#sha256:}  $tmp/manifest" | sha256sum -c -
 kubectl create namespace ma --dry-run=client -o yaml | kubectl apply -f -
 runtime_user="arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-runtime/${LEASE_ID}-runtime-test"
 # Only the exact adapter from the trusted provision checkout may run inside the console.
-python3 - "$scripts" "$runtime_user" "${BACKFILL:-false}" > "$tmp/access.yaml" <<'PYTHON'
+python3 - "$scripts" "$runtime_user" "${BACKFILL:-false}" "${CDC:-false}" > "$tmp/access.yaml" <<'PYTHON'
 import json
 import sys
 from pathlib import Path
 
-scripts, user, enabled = sys.argv[1:]
+scripts, user, backfill, cdc = sys.argv[1:]
 root = Path(scripts)
 policy = (root / "access.yaml").read_text()
-adapter = (root.parent / "fleet-backfill/run-case.py").read_text().rstrip("\n") if enabled == "true" else ""
-print(policy.replace("RUNTIME_USER", user).replace("BACKFILL_ENABLED", enabled)
+adapter = (root.parent / "fleet-backfill/run-case.py").read_text().rstrip("\n")
+print(policy.replace("RUNTIME_USER", user).replace("BACKFILL_ENABLED", backfill).replace("CDC_ENABLED", cdc)
       .replace("FLEET_TEST_ADAPTER", json.dumps(adapter)))
 PYTHON
 kubectl apply -f "$tmp/access.yaml"
@@ -73,7 +48,8 @@ policy=validatingadmissionpolicy/fleet-console-version
 if [[ "${LEASE_STORAGE:-false}" == true ]]; then
   kubectl create serviceaccount fleet-test-storage -n ma --dry-run=client -o yaml | kubectl apply -f -
 fi
-if [[ "${BACKFILL:-false}" == true ]]; then
+if [[ "$BACKFILL" == true || "$CDC" == true ]]; then
+  helm dependency build deployment/k8s/charts/aggregates/testClusters
   bash "$scripts/../fleet-backfill/setup.sh"
 fi
 generation=$(kubectl get "$policy" -o jsonpath='{.metadata.generation}')
@@ -99,11 +75,23 @@ sed 's/value: {{ [.]Values[.]stageName }}/value: {{ .Values.stageName | quote }}
 mv "$tmp/collector.yaml" "$collector"
 
 helm package "$chart_dir" --destination "$install_files"
-cp "$chart_dir/valuesEks.yaml" "$install_files/valuesEks.yaml"
+# The fleet owns the metrics destination. Each app metric carries the lease's stage as its qualifier.
+metrics=false
+if [[ "$BACKFILL" == true || "$CDC" == true ]]; then
+  metrics=true
+  stage="${stage}-$FLEET_TEST_ID"
+  sed '/^      awsemf\/[^:]*:$/a\
+        log_group_name: /ci-fleet/migration-metrics\
+        log_stream_name: workloads
+' "$chart_dir/valuesEks.yaml" > "$install_files/valuesEks.yaml"
+else
+  cp "$chart_dir/valuesEks.yaml" "$install_files/valuesEks.yaml"
+fi
 jq -n --arg stage "$stage" --arg region "$AWS_REGION" --arg account "$ACCOUNT_ID" --arg cluster "$cluster" \
+  --argjson metrics "$metrics" \
   --arg repository "$repo" --arg tag "3.4.2@$digest" '
   {repository: $repository, tag: $tag} as $image |
-  {stageName: $stage, aws: {region: $region, account: $account, eksClusterName: $cluster},
+  {stageName: $stage, metrics: {cloudWatch: {enabled: $metrics}}, aws: {region: $region, account: $account, eksClusterName: $cluster},
    images: {migrationConsole: $image, installer: $image}}' > "$install_files/deployment-values.json"
 
 # The next runner requests a fresh session for this lease.
