@@ -20,28 +20,36 @@ jobs:
     with:
       test_sha: ${{ needs.authorize.outputs.test_sha }}
 
-  eks-tests:
-    name: ${{ matrix.name }}
+  eks-cfn-create-vpc-test:
     needs: request-lease
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {test_id: create-vpc, name: eks-cfn-create-vpc-test}
-          - {test_id: backfill-0001, name: eks-integ-test}
-          - {test_id: cdc-0040, name: eks-cdc-full-e2e-test}
-    permissions:
+    permissions: &test-permissions
       actions: read
       contents: read
       id-token: write
     uses: ./.github/workflows/aws-ci-eks-test.yml
     with:
-      test_id: ${{ matrix.test_id }}
+      test_id: create-vpc
+      lease: ${{ needs.request-lease.outputs.lease }}
+
+  eks-integ-test:
+    needs: request-lease
+    permissions: *test-permissions
+    uses: ./.github/workflows/aws-ci-eks-test.yml
+    with:
+      test_id: backfill-0001
+      lease: ${{ needs.request-lease.outputs.lease }}
+
+  eks-cdc-full-e2e-test:
+    needs: request-lease
+    permissions: *test-permissions
+    uses: ./.github/workflows/aws-ci-eks-test.yml
+    with:
+      test_id: cdc-0040
       lease: ${{ needs.request-lease.outputs.lease }}
 
   cleanup:
     name: Verify lease cleanup
-    needs: [request-lease, eks-tests]
+    needs: [request-lease, eks-cfn-create-vpc-test, eks-integ-test, eks-cdc-full-e2e-test]
     if: always() && needs.request-lease.result == 'success' && needs.request-lease.outputs.lease != ''
     permissions:
       contents: read
