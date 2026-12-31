@@ -25,7 +25,7 @@ class StackProgress:
             )
             for event_id, timestamp, status, kind, name, stack_id in reversed(json.loads(response.stdout)):
                 self.stack = stack_id  # Deleted stacks can still be queried by ID.
-                if event_id in self.seen or (self.operation == "delete" and not status.startswith("DELETE_")):
+                if event_id in self.seen or (self.operation == "wait-delete" and not status.startswith("DELETE_")):
                     continue
                 self.seen.add(event_id)
                 print(f"[CloudFormation] {timestamp}  {status}  {kind}  {name}", flush=True)
@@ -52,15 +52,11 @@ def main(operation, stack, *args):
     progress = StackProgress(stack, operation)
     if operation == "deploy":
         command = ["aws", "cloudformation", "deploy", "--stack-name", stack, *args]
-    elif operation == "delete":
-        # Resolve the stack ID before deletion so the final events remain addressable.
+    elif operation == "wait-delete":
         progress.report()
-        result = subprocess.run(["aws", "cloudformation", "delete-stack", "--stack-name", stack])
-        if result.returncode:
-            return result.returncode
         command = ["aws", "cloudformation", "wait", "stack-delete-complete", "--stack-name", stack]
     else:
-        raise ValueError("expected deploy or delete")
+        raise ValueError("expected deploy or wait-delete")
     print(f"[CloudFormation] Waiting for {operation} on {stack}.", flush=True)
     with subprocess.Popen(command) as process:
         while True:
