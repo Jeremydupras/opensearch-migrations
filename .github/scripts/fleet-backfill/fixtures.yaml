@@ -1,0 +1,17 @@
+# Ephemeral, ClusterIP-only test fixtures on the leased EKS cluster's general-purpose nodes.
+useDedicatedKarpenterPool: false
+source:
+  rbac:
+    serviceAccountName: fleet-backfill-source
+  nodeAffinity: null
+  tolerations: []
+  persistence:
+    enabled: false
+target:
+  nodeAffinity: null
+  tolerations: []
+  image:
+    repository: public.ecr.aws/opensearchproject/opensearch
+    tag: "2.19.1"
+  persistence:
+    enabled: false

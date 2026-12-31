@@ -20,7 +20,7 @@ curl --fail --silent --show-error --location --proto '=https' --proto-redir '=ht
   --retry 2 "$url/Migration-Assistant-Infra-Create-VPC-eks.template.json" --output "$tmp/create-vpc.json"
 echo "c86e9921534c8b3950a2180b5d6d18a775abca31893968604b3d0826fc7d8dc4  $tmp/create-vpc.json" | sha256sum -c -
 if [[ "$CONSOLE" == true ]]; then
-  node "$scripts/prepare-template.cjs" "$tmp/create-vpc.json"
+  node "$scripts/prepare-template.cjs" "$tmp/create-vpc.json" "${BACKFILL:-false}"
 fi
 deploy_args=(
   --region "$AWS_REGION"
@@ -59,9 +59,12 @@ echo "${digest#sha256:}  $tmp/manifest" | sha256sum -c -
 # Configure the lease's test identity before any Migration Assistant workloads exist.
 kubectl create namespace ma --dry-run=client -o yaml | kubectl apply -f -
 runtime_user="arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-runtime/${LEASE_ID}-runtime-test"
-sed "s|RUNTIME_USER|$runtime_user|g" "$scripts/access.yaml" > "$tmp/access.yaml"
+sed -e "s|RUNTIME_USER|$runtime_user|g" -e "s|BACKFILL_ENABLED|${BACKFILL:-false}|g" "$scripts/access.yaml" > "$tmp/access.yaml"
 kubectl apply -f "$tmp/access.yaml"
 policy=validatingadmissionpolicy/fleet-console-version
+if [[ "${BACKFILL:-false}" == true ]]; then
+  bash "$scripts/../fleet-backfill/setup.sh"
+fi
 generation=$(kubectl get "$policy" -o jsonpath='{.metadata.generation}')
 kubectl wait "--for=jsonpath={.status.observedGeneration}=$generation" "$policy" --timeout=60s
 kubectl get "$policy" -o json |

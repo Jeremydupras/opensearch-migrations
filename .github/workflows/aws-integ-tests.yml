@@ -1,0 +1,93 @@
+name: AWS fleet integration tests
+
+on:
+  pull_request_target:
+    branches: [gha-CIfleet]
+    types: [labeled, closed]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  authorize:
+    if: >-
+      github.repository == 'Jeremydupras/opensearch-migrations' &&
+      github.ref == 'refs/heads/gha-CIfleet' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.action == 'labeled' && github.event.label.name == 'run-eks-tests') ||
+       (github.event.action == 'closed' && github.event.pull_request.merged == true))
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/aws-ci-authorize.yml
+
+  request-lease:
+    needs: authorize
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/aws-ci-request-lease.yml
+    with:
+      test_sha: ${{ needs.authorize.outputs.test_sha }}
+
+  provision:
+    name: Provision
+    needs: request-lease
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/aws-ci-provision.yml
+    with:
+      lease: ${{ needs.request-lease.outputs.lease }}
+      backfill: true
+      execute: true
+      console: true
+
+  create-vpc:
+    name: Create-VPC console
+    needs: [authorize, request-lease, provision]
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/aws-ci-runtime.yml
+    with:
+      lease: ${{ needs.request-lease.outputs.lease }}
+      test_sha: ${{ needs.authorize.outputs.test_sha }}
+      check_deployment: true
+      console: true
+
+  single-document-backfill:
+    name: Single-document backfill (0001)
+    needs: [authorize, request-lease, provision]
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/aws-ci-runtime.yml
+    with:
+      lease: ${{ needs.request-lease.outputs.lease }}
+      test_sha: ${{ needs.authorize.outputs.test_sha }}
+      check_deployment: true
+      console: true
+      backfill: true
+
+  cleanup:
+    needs: [request-lease, provision, create-vpc, single-document-backfill]
+    if: always() && needs.request-lease.result == 'success' && needs.request-lease.outputs.lease != ''
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/aws-ci-cleanup.yml
+    with:
+      backfill: true
+      lease: ${{ needs.request-lease.outputs.lease }}
+      console: true
+
+  release:
+    needs: [request-lease, cleanup]
+    if: always() && needs.request-lease.result == 'success' && needs.request-lease.outputs.lease != ''
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/aws-ci-release.yml
+    with:
+      lease_id: ${{ fromJSON(needs.request-lease.outputs.lease).lease_id }}

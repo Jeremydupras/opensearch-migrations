@@ -29,6 +29,9 @@ bound_volume() {
   kubectl get pvc "$claim" -n ma --ignore-not-found -o jsonpath='{.spec.volumeName}'
 }
 pv=$(bound_volume)
+if [[ "${BACKFILL:-false}" == true ]]; then
+  helm uninstall fleet-backfill -n ma --ignore-not-found --wait --timeout 10m
+fi
 echo "Uninstalling Helm release ma and waiting for its cleanup hooks."
 helm uninstall ma --namespace ma --ignore-not-found --wait --timeout 15m
 echo "Helm uninstall completed."
