@@ -31,7 +31,8 @@ jobs:
     with:
       test_sha: ${{ needs.authorize.outputs.test_sha }}
 
-  provision:
+  create-vpc:
+    name: Provision
     if: contains(fromJSON('["create-vpc-plan","create-vpc-execute","create-vpc-console"]'), inputs.pilot)
     needs: request-lease
     permissions:
@@ -56,7 +57,7 @@ jobs:
 
   runtime:
     if: inputs.pilot == 'create-vpc-execute' || inputs.pilot == 'create-vpc-console'
-    needs: [authorize, request-lease, provision]
+    needs: [authorize, request-lease, create-vpc]
     permissions:
       actions: read
       contents: read
@@ -95,7 +96,7 @@ jobs:
           exit 1
 
   cleanup:
-    needs: [request-lease, provision, runtime]
+    needs: [request-lease, create-vpc, runtime]
     if: always() && needs.request-lease.result == 'success' && inputs.pilot != 'session-cutoff'
     permissions:
       contents: read

@@ -1,4 +1,4 @@
-name: Provision the Create-VPC deployment
+name: Set up and test the Create-VPC deployment
 on:
   workflow_call:
     inputs:
@@ -18,24 +18,19 @@ on:
 permissions: {}
 
 jobs:
-  provision:
-    name: Create-VPC
+  setup:
+    name: Test infrastructure setup
     if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.execute && inputs.console && 100 || inputs.execute && 55 || 12 }}
+    timeout-minutes: ${{ inputs.execute && 55 || 12 }}
     permissions:
       contents: read
       id-token: write
+    outputs:
+      cluster: ${{ steps.setup.outputs.cluster }}
+      installer: ${{ steps.setup.outputs.installer }}
     steps:
-      - name: Download the published Create-VPC template
-        working-directory: ${{ runner.temp }}
-        run: |
-          set -euo pipefail
-          url=https://github.com/opensearch-project/opensearch-migrations/releases/download/3.4.2
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            --retry 2 "$url/Migration-Assistant-Infra-Create-VPC-eks.template.json" --output create-vpc.json
-          echo 'c86e9921534c8b3950a2180b5d6d18a775abca31893968604b3d0826fc7d8dc4  create-vpc.json' | sha256sum --check
       - name: Check out the lease action from the pilot revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,57 +46,86 @@ jobs:
         with:
           lease: ${{ inputs.lease }}
           api-url: ${{ vars.FLEET_LEASE_API_URL }}
-      - name: Add the console access entry to the verified release
-        if: inputs.console
-        run: node .github/scripts/fleet-console/prepare-template.cjs "$RUNNER_TEMP/create-vpc.json"
-      - name: Deploy or plan the Create-VPC infrastructure
-        timeout-minutes: ${{ inputs.execute && 55 || 12 }}
-        shell: bash
+      - name: Set up the leased test environment
+        id: setup
         env:
-          AWS_REGION: us-east-1
-          EXECUTE_CHANGE_SET: ${{ inputs.execute }}
           AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
           AWS_SESSION_TOKEN: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
-          ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
-          LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
-        run: |
-          set -euo pipefail
-          caller=$(aws sts get-caller-identity --query Arn --output text)
-          [[ "$caller" == "arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-GHA-CFN-provision/${LEASE_ID}-provision-"* ]] || {
-            echo "::error::Unexpected AWS account or provision role session"; exit 1;
-          }
-          stack="MA-ekscvpc-${LEASE_ID}-${AWS_REGION}"
-          deploy_args=(
-            --region "$AWS_REGION"
-            --template-file "$RUNNER_TEMP/create-vpc.json"
-            --parameter-overrides "Stage=${LEASE_ID#L}" AvailabilityZoneCount=3
-            --tags "fleet-lease-id=${LEASE_ID}" "fleet-stage=${LEASE_ID#L}"
-            --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM
-          )
-          if [[ "$EXECUTE_CHANGE_SET" == true ]]; then
-            python3 .github/scripts/fleet-console/stack_progress.py deploy "$stack" "${deploy_args[@]}"
-          else
-            aws cloudformation deploy --stack-name "$stack" "${deploy_args[@]}" --no-execute-changeset
-            echo "Created the change set for $stack (plan only)."
-          fi
-
-      - name: Refresh provision credentials for the chart install
-        if: inputs.execute && inputs.console
-        id: chart_session
-        uses: ./.github/actions/fleet-lease-credentials
-        with:
-          lease: ${{ inputs.lease }}
-          api-url: ${{ vars.FLEET_LEASE_API_URL }}
-      - name: Install the published Migration Assistant chart
-        if: inputs.execute && inputs.console
-        timeout-minutes: 45
-        env:
-          AWS_ACCESS_KEY_ID: ${{ steps.chart_session.outputs.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ steps.chart_session.outputs.AWS_SECRET_ACCESS_KEY }}
-          AWS_SESSION_TOKEN: ${{ steps.chart_session.outputs.AWS_SESSION_TOKEN }}
           AWS_REGION: us-east-1
           ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
           LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
           CACHE_REGISTRY: ${{ vars.FLEET_IMAGE_CACHE_REGISTRY }}
-        run: bash .github/scripts/fleet-console/install.sh
+          EXECUTE_CHANGE_SET: ${{ inputs.execute }}
+          CONSOLE: ${{ inputs.console }}
+        run: bash .github/scripts/fleet-console/setup-test-infrastructure.sh
+
+      - name: Hand the prepared chart and values to the installation test
+        if: inputs.execute && inputs.console
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ma-install-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ma-install/
+          if-no-files-found: error
+          retention-days: 1
+
+  user-install:
+    name: Test user installation
+    needs: setup
+    if: inputs.execute && inputs.console
+    environment: migrations-ci-pool-1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the lease action from the pilot revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/fleet-lease-credentials/
+            /.github/scripts/fleet-console/
+      - name: Obtain credentials for this lease
+        id: session
+        uses: ./.github/actions/fleet-lease-credentials
+        with:
+          lease: ${{ inputs.lease }}
+          api-url: ${{ vars.FLEET_LEASE_API_URL }}
+      - name: Download the chart and deployment values from setup
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ma-install-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ma-install
+      - name: Connect to the prepared EKS cluster
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
+          AWS_REGION: us-east-1
+          EKS_CLUSTER_NAME: ${{ needs.setup.outputs.cluster }}
+          INSTALLER_ROLE: ${{ needs.setup.outputs.installer }}
+        run: |
+          : "${INSTALLER_ROLE:?Setup did not provide the installer role}"
+          aws eks update-kubeconfig --name "$EKS_CLUSTER_NAME" --kubeconfig "$RUNNER_TEMP/user-kubeconfig"
+      - name: Assume the lease's installer role
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
+        with:
+          aws-region: us-east-1
+          aws-access-key-id: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
+          role-to-assume: ${{ needs.setup.outputs.installer }}
+          role-session-name: ${{ fromJSON(inputs.lease).lease_id }}-user-install
+          role-skip-session-tagging: true
+      - name: Install Migration Assistant and wait for the console
+        env:
+          KUBECONFIG: ${{ runner.temp }}/user-kubeconfig
+        run: |
+          install_files="$RUNNER_TEMP/ma-install"
+          bash .github/scripts/fleet-console/user-install.sh "$install_files/migration-assistant-3.4.2.tgz" \
+            -f "$install_files/valuesEks.yaml" -f .github/scripts/fleet-console/values.yaml \
+            -f "$install_files/deployment-values.json"
