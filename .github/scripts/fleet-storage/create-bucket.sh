@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-bucket=$(bash "$(dirname "$0")/bucket-name.sh")
+bucket=$(bash "$(dirname "$0")/get-lease-bucket-name.sh")
 echo "Preparing S3 bucket $bucket for the lease."
 # us-east-1 takes no LocationConstraint. Avoid re-creating an existing owned bucket on a retry.
 if ! result=$(aws s3api list-objects-v2 --bucket "$bucket" --expected-bucket-owner "$ACCOUNT_ID" --max-keys 1 --no-paginate 2>&1); then

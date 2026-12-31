@@ -4,8 +4,8 @@ set -euo pipefail
 phase=${1:?Expected setup or cleanup}
 [[ "$phase" == setup || "$phase" == cleanup ]] || exit 2
 : "${KUBECONFIG:?Expected a lease-specific kubeconfig}"
-stack=$(bash "$(dirname "$0")/resource-name.sh" stack)
-cluster=$(bash "$(dirname "$0")/resource-name.sh" cluster)
+stack=$(bash "$(dirname "$0")/get-lease-resource-name.sh" stack)
+cluster=$(bash "$(dirname "$0")/get-lease-resource-name.sh" cluster)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 if ! aws cloudformation describe-stacks --stack-name "$stack" --output json > "$tmp/stack" 2>"$tmp/error"; then

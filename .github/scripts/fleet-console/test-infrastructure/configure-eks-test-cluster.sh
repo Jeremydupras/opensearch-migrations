@@ -12,9 +12,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 export KUBECONFIG="${KUBECONFIG:-$tmp/kubeconfig}" DOCKER_CONFIG="$tmp/docker"
 stage=${LEASE_ID#L}
-cluster=$(bash "$scripts/resource-name.sh" cluster)
+cluster=$(bash "$scripts/../helpers/get-lease-resource-name.sh" cluster)
 
-installer=$(bash "$scripts/connect-lease-cluster.sh" setup)
+installer=$(bash "$scripts/../helpers/connect-lease-cluster.sh" setup)
 
 [[ "$CACHE_REGISTRY" =~ ^[0-9]{12}\.dkr\.ecr\.us-east-1\.amazonaws\.com$ ]] || { echo "::error::Unexpected ECR cache registry"; exit 1; }
 mkdir -m 700 "$DOCKER_CONFIG"
@@ -38,7 +38,7 @@ from pathlib import Path
 scripts, user, backfill, cdc = sys.argv[1:]
 root = Path(scripts)
 policy = (root / "access.yaml").read_text()
-adapter = (root.parent / "fleet-backfill/run-case.py").read_text().rstrip("\n")
+adapter = (root.parents[1] / "fleet-tests/run-jenkins-migration-test.py").read_text().rstrip("\n")
 print(policy.replace("RUNTIME_USER", user).replace("BACKFILL_ENABLED", backfill).replace("CDC_ENABLED", cdc)
       .replace("FLEET_TEST_ADAPTER", json.dumps(adapter)))
 PYTHON
@@ -46,8 +46,8 @@ kubectl apply -f "$tmp/access.yaml"
 policy=validatingadmissionpolicy/fleet-console-version
 if [[ "${LEASE_STORAGE:-false}" == true ]]; then
   kubectl create serviceaccount fleet-test-storage -n ma --dry-run=client -o yaml | kubectl apply -f -
-  prefix=$(bash "$scripts/../fleet-storage/test-path.sh")
-  bucket=$(bash "$scripts/../fleet-storage/bucket-name.sh")
+  prefix=$(bash "$scripts/../../fleet-storage/get-test-s3-uri.sh")
+  bucket=$(bash "$scripts/../../fleet-storage/get-lease-bucket-name.sh")
   kubectl create configmap "fleet-$FLEET_TEST_ID-storage" -n ma --dry-run=client -o yaml \
     --from-literal=BUCKET_URI="${prefix%/}" --from-literal=BUCKET_NAME="$bucket" \
     --from-literal=ENDPOINT="" --from-literal=AWS_REGION="$AWS_REGION" --from-literal=SNAPSHOT_ROLE_ARN="" |
@@ -56,7 +56,7 @@ if [[ "${LEASE_STORAGE:-false}" == true ]]; then
 fi
 if [[ "$SEARCH_FIXTURES" == true ]]; then
   helm dependency build deployment/k8s/charts/aggregates/testClusters
-  bash "$scripts/../fleet-backfill/setup.sh"
+  bash "$scripts/../../fleet-backfill/install-search-fixtures.sh"
 fi
 generation=$(kubectl get "$policy" -o jsonpath='{.metadata.generation}')
 kubectl wait "--for=jsonpath={.status.observedGeneration}=$generation" "$policy" --timeout=60s

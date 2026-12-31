@@ -88,25 +88,25 @@ jobs:
         env: *session
         run: |
           set -euo pipefail
-          installer=$(bash .github/scripts/fleet-console/connect-lease-cluster.sh cleanup)
+          installer=$(bash .github/scripts/fleet-console/helpers/connect-lease-cluster.sh cleanup)
           if [[ -n "$installer" ]]; then echo "connected=true" >> "$GITHUB_OUTPUT"; fi
 
       - name: Uninstall Migration Assistant and reclaim its storage
         if: &connected ${{ !cancelled() && steps.cluster.outputs.connected == 'true' }}
         env: *session
-        run: bash .github/scripts/fleet-console/user-uninstall.sh
+        run: bash .github/scripts/fleet-console/migration-assistant/uninstall-migration-assistant.sh
       - name: Remove this test's S3 data
         if: &test-data ${{ !cancelled() && steps.identity.outcome == 'success' && inputs.lease_storage }}
         env: *session
-        run: bash .github/scripts/fleet-storage/test-data.sh delete
+        run: bash .github/scripts/fleet-storage/delete-or-verify-test-s3-data.sh delete
       - name: Verify user cleanup on the running cluster
         if: *connected
         env: *session
-        run: bash .github/scripts/fleet-console/verify-user-uninstall.sh
+        run: bash .github/scripts/fleet-console/migration-assistant/verify-migration-assistant-uninstall.sh
       - name: Verify this test's S3 prefix is empty
         if: *test-data
         env: *session
-        run: bash .github/scripts/fleet-storage/test-data.sh verify
+        run: bash .github/scripts/fleet-storage/delete-or-verify-test-s3-data.sh verify
 
   infrastructure-cleanup:
     name: Test infrastructure cleanup
@@ -124,7 +124,7 @@ jobs:
       - name: Remove the test's source and target search fixtures
         if: ${{ !cancelled() && steps.cluster.outputs.connected == 'true' && inputs.search_fixtures }}
         env: *session
-        run: bash .github/scripts/fleet-backfill/cleanup.sh
+        run: bash .github/scripts/fleet-backfill/remove-search-fixtures.sh
       - name: Remove the test namespace and access configuration
         if: *connected
         env: *session
@@ -166,22 +166,22 @@ jobs:
         env: *aws-session
         run: |
           set -euo pipefail
-          stack=$(bash .github/scripts/fleet-console/resource-name.sh stack)
+          stack=$(bash .github/scripts/fleet-console/helpers/get-lease-resource-name.sh stack)
           aws cloudformation delete-stack --stack-name "$stack"
       - name: Verify test bucket deletion
         if: *bucket
         env: *aws-session
         run: |
           set -euo pipefail
-          bucket=$(bash .github/scripts/fleet-storage/bucket-name.sh)
+          bucket=$(bash .github/scripts/fleet-storage/get-lease-bucket-name.sh)
           aws s3api wait bucket-not-exists --bucket "$bucket" --expected-bucket-owner "$ACCOUNT_ID"
       - name: Verify test stack deletion
         if: *aws-cleanup
         env: *aws-session
         run: |
           set -euo pipefail
-          stack=$(bash .github/scripts/fleet-console/resource-name.sh stack)
-          python3 .github/scripts/fleet-console/stack_progress.py wait-delete "$stack"
+          stack=$(bash .github/scripts/fleet-console/helpers/get-lease-resource-name.sh stack)
+          python3 .github/scripts/fleet-console/helpers/run_cloudformation_with_progress.py wait-delete "$stack"
 
   verify:
     name: Verify the leased account

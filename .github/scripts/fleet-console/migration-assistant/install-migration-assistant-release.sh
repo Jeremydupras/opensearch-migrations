@@ -26,4 +26,4 @@ if jq -e '.metrics.cloudWatch.enabled' <<< "$DEPLOYMENT_VALUES" >/dev/null; then
   values="$tmp/valuesEks.yaml"
 fi
 printf '%s\n' "$DEPLOYMENT_VALUES" > "$tmp/deployment-values.json"
-bash "$scripts/user-install.sh" "$chart_dir" -f "$values" -f "$scripts/values.yaml" -f "$tmp/deployment-values.json"
+bash "$scripts/install-migration-assistant-chart.sh" "$chart_dir" -f "$values" -f "$scripts/values.yaml" -f "$tmp/deployment-values.json"
