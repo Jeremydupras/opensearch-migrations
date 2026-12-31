@@ -70,4 +70,5 @@ def run(test_id):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(line_buffering=True)
     sys.exit(run(sys.argv[1]))
