@@ -40,17 +40,18 @@ env:
   FLEET_LAYOUT: ${{ inputs.scope == 'cluster' && 'parallel' || 'single' }}
 
 jobs:
-  cleanup:
-    name: Clean up and verify this test
-    if: inputs.scope != 'verify' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+  user-cleanup:
+    name: User cleanup
+    if: inputs.console && inputs.scope != 'verify' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    permissions:
+    timeout-minutes: 45
+    permissions: &cleanup-permissions
       contents: read
       id-token: write
     steps:
-      - name: Check out the lease action from the pilot revision
+      - &checkout
+        name: Check out the lease action from the pilot revision
         id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,14 +63,16 @@ jobs:
             /.github/scripts/fleet-console/
             /.github/scripts/fleet-backfill/
             /.github/scripts/fleet-storage/
-      - name: Obtain credentials for cluster cleanup
+      - &cluster-session
+        name: Obtain credentials for cluster cleanup
         id: session
         if: inputs.console
         uses: ./.github/actions/fleet-lease-credentials
         with: &credential-inputs
           lease: ${{ inputs.lease }}
           api-url: ${{ vars.FLEET_LEASE_API_URL }}
-      - name: Verify the cluster cleanup session
+      - &cluster-identity
+        name: Verify the cluster cleanup session
         id: identity
         if: inputs.console
         env: &session
@@ -82,7 +85,8 @@ jobs:
           [[ "$LEASE_ID" =~ ^L[0-9]{16}$ && "$ACCOUNT_ID" =~ ^[0-9]{12}$ && "$AWS_REGION" == us-east-1 ]]
           caller=$(aws sts get-caller-identity --query Arn --output text)
           [[ "$caller" == "arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-GHA-CFN-cleanup/${LEASE_ID}-cleanup-"* ]]
-      - name: Connect to the leased cluster if setup reached installation
+      - &connect
+        name: Connect to the leased cluster if setup reached installation
         id: cluster
         if: inputs.console
         env: *session
@@ -116,6 +120,19 @@ jobs:
         env: *session
         run: FLEET_TEST_ID=cdc-0040 bash .github/scripts/fleet-storage/test-data.sh verify
 
+  infrastructure-cleanup:
+    name: Test infrastructure cleanup
+    needs: user-cleanup
+    if: always() && inputs.scope != 'verify' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+    environment: migrations-ci-pool-1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    permissions: *cleanup-permissions
+    steps:
+      - *checkout
+      - *cluster-session
+      - *cluster-identity
+      - *connect
       - name: Remove the backfill source, target and configuration
         if: ${{ !cancelled() && steps.cluster.outputs.connected == 'true' && (inputs.test_id == 'backfill-0001' || inputs.backfill) }}
         env: *session
@@ -184,7 +201,7 @@ jobs:
 
   verify:
     name: Verify the leased account
-    needs: cleanup
+    needs: infrastructure-cleanup
     if: always() && inputs.scope != 'cluster' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
