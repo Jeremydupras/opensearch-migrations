@@ -65,12 +65,32 @@ if [[ "${LEASE_STORAGE:-false}" == true ]]; then
   kubectl create serviceaccount fleet-test-storage -n ma --dry-run=client -o yaml | kubectl apply -f -
   prefix=$(bash "$scripts/../../fleet-storage/get-test-s3-uri.sh")
   bucket=$(bash "$scripts/../../fleet-storage/get-lease-bucket-name.sh")
+  key_prefix=${prefix#"s3://$bucket/"}
   kubectl create configmap "fleet-$FLEET_TEST_ID-storage" -n ma --dry-run=client -o yaml \
     --from-literal=BUCKET_URI="${prefix%/}" --from-literal=BUCKET_NAME="$bucket" \
     --from-literal=USE_LOCAL_STACK=false --from-literal=ENDPOINT="" --from-literal=ENDPOINT_HTTP="" \
     --from-literal=AWS_REGION="$AWS_REGION" --from-literal=SNAPSHOT_ROLE_ARN="" |
     kubectl label --local -f - workflows.argoproj.io/configmap-type=Parameter -o yaml | kubectl apply -f -
-  echo "Test storage is ready at $prefix."
+  # Argo looks up the workflow namespace's default repository before the controller default.
+  kubectl apply -f - <<YAML
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: artifact-repositories
+  namespace: ma
+  annotations:
+    workflows.argoproj.io/default-artifact-repository: lease
+data:
+  lease: |
+    archiveLogs: false
+    s3:
+      bucket: $bucket
+      region: $AWS_REGION
+      endpoint: s3.$AWS_REGION.amazonaws.com
+      useSDKCreds: true
+      keyFormat: "${key_prefix}argo-artifacts/{{workflow.name}}/{{pod.name}}"
+YAML
+  echo "Test storage is ready at $prefix. Argo workflow outputs will use ${prefix}argo-artifacts/."
 fi
 if [[ "$SEARCH_FIXTURES" == true ]]; then
   helm dependency build deployment/k8s/charts/aggregates/testClusters

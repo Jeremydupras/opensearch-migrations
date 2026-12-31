@@ -24,7 +24,12 @@ if [[ "$mode" == verify ]]; then
 fi
 while [[ $(jq '.Contents | length' <<<"$objects") -gt 0 ]]; do
   keys=$(jq -c '{Objects: [.Contents[] | {Key}], Quiet: true}' <<<"$objects")
-  aws s3api delete-objects "${args[@]}" --delete "$keys" | jq -e '(.Errors | length) == 0' >/dev/null
+  # Querying Errors gives JSON null when a successful quiet delete has no entries.
+  errors=$(aws s3api delete-objects "${args[@]}" --delete "$keys" --query Errors --output json)
+  if ! jq -e '. == null or . == []' <<<"$errors" >/dev/null; then
+    echo "::error::S3 could not delete all objects under $uri. Errors: $errors" >&2
+    exit 1
+  fi
   objects=$(aws s3api list-objects-v2 "${scope[@]}" --max-keys 100 --no-paginate --output json)
 done
 while true; do
