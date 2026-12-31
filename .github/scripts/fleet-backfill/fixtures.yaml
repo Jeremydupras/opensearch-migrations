@@ -3,17 +3,17 @@ global:
   managedBy: fleet-test-infrastructure
 useDedicatedKarpenterPool: false
 nginxFrontend:
-  name: backfill-0001-nginx
+  name: FLEET_TEST_ID-nginx
 source:
-  clusterName: backfill-0001-source
-  masterService: backfill-0001-source-master
+  clusterName: FLEET_TEST_ID-source
+  masterService: FLEET_TEST_ID-source-master
   extraVolumes:
     - {name: es-plugins, emptyDir: {}}
     - {name: es-keystore, emptyDir: {}}
     - {name: nginx-tmp, emptyDir: {}}
-    - {name: nginx-conf, configMap: {name: backfill-0001-nginx-conf}}
-    - {name: nginx-auth, secret: {secretName: backfill-0001-nginx-auth, optional: true}}
-    - {name: nginx-tls, secret: {secretName: backfill-0001-nginx-tls, optional: true}}
+    - {name: nginx-conf, configMap: {name: FLEET_TEST_ID-nginx-conf}}
+    - {name: nginx-auth, secret: {secretName: FLEET_TEST_ID-nginx-auth, optional: true}}
+    - {name: nginx-tls, secret: {secretName: FLEET_TEST_ID-nginx-tls, optional: true}}
   rbac:
     serviceAccountName: fleet-test-storage
   nodeAffinity: null
@@ -21,8 +21,8 @@ source:
   persistence:
     enabled: false
 target:
-  clusterName: backfill-0001-target
-  masterService: backfill-0001-target-master
+  clusterName: FLEET_TEST_ID-target
+  masterService: FLEET_TEST_ID-target-master
   nodeAffinity: null
   tolerations: []
   image:

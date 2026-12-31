@@ -33,7 +33,7 @@ jobs:
     if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.backfill && 55 || 20 }}
+    timeout-minutes: ${{ (inputs.test_id == 'cdc-0040' && 100) || (inputs.backfill && 55) || 20 }}
     permissions:
       actions: read
       contents: read
@@ -152,8 +152,8 @@ jobs:
           FLEET_S3_URI=$(bash .github/scripts/fleet-storage/test-path.sh)
           export FLEET_S3_BUCKET FLEET_S3_URI
           echo "Test $FLEET_TEST_ID uses $FLEET_S3_URI."
-          if [[ "$BACKFILL" == true ]]; then
-            echo "Running Jenkins 0001 against the prepared source and target."
+          if [[ "$BACKFILL" == true || "$FLEET_TEST_ID" == cdc-0040 ]]; then
+            echo "Running $FLEET_TEST_ID against its prepared source and target."
             bash test-revision/.github/scripts/fleet-backfill/check.sh
           else
             echo "Running console --version in ma/migration-console-0."

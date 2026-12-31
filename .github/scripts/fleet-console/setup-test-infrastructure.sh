@@ -56,16 +56,16 @@ echo "${digest#sha256:}  $tmp/manifest" | sha256sum -c -
 kubectl create namespace ma --dry-run=client -o yaml | kubectl apply -f -
 runtime_user="arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-runtime/${LEASE_ID}-runtime-test"
 # Only the exact adapter from the trusted provision checkout may run inside the console.
-python3 - "$scripts" "$runtime_user" "${BACKFILL:-false}" > "$tmp/access.yaml" <<'PYTHON'
+python3 - "$scripts" "$runtime_user" "${BACKFILL:-false}" "${CDC:-false}" > "$tmp/access.yaml" <<'PYTHON'
 import json
 import sys
 from pathlib import Path
 
-scripts, user, enabled = sys.argv[1:]
+scripts, user, backfill, cdc = sys.argv[1:]
 root = Path(scripts)
 policy = (root / "access.yaml").read_text()
-adapter = (root.parent / "fleet-backfill/run-case.py").read_text().rstrip("\n") if enabled == "true" else ""
-print(policy.replace("RUNTIME_USER", user).replace("BACKFILL_ENABLED", enabled)
+adapter = (root.parent / "fleet-backfill/run-case.py").read_text().rstrip("\n")
+print(policy.replace("RUNTIME_USER", user).replace("BACKFILL_ENABLED", backfill).replace("CDC_ENABLED", cdc)
       .replace("FLEET_TEST_ADAPTER", json.dumps(adapter)))
 PYTHON
 kubectl apply -f "$tmp/access.yaml"
@@ -73,8 +73,14 @@ policy=validatingadmissionpolicy/fleet-console-version
 if [[ "${LEASE_STORAGE:-false}" == true ]]; then
   kubectl create serviceaccount fleet-test-storage -n ma --dry-run=client -o yaml | kubectl apply -f -
 fi
-if [[ "${BACKFILL:-false}" == true ]]; then
-  bash "$scripts/../fleet-backfill/setup.sh"
+fixture_ids=()
+if [[ "${BACKFILL:-false}" == true ]]; then fixture_ids+=(backfill-0001); fi
+if [[ "${CDC:-false}" == true ]]; then fixture_ids+=(cdc-0040); fi
+if (( ${#fixture_ids[@]} )); then
+  helm dependency build deployment/k8s/charts/aggregates/testClusters
+  for id in "${fixture_ids[@]}"; do
+    FLEET_TEST_ID="$id" bash "$scripts/../fleet-backfill/setup.sh"
+  done
 fi
 generation=$(kubectl get "$policy" -o jsonpath='{.metadata.generation}')
 kubectl wait "--for=jsonpath={.status.observedGeneration}=$generation" "$policy" --timeout=60s
@@ -99,11 +105,22 @@ sed 's/value: {{ [.]Values[.]stageName }}/value: {{ .Values.stageName | quote }}
 mv "$tmp/collector.yaml" "$collector"
 
 helm package "$chart_dir" --destination "$install_files"
-cp "$chart_dir/valuesEks.yaml" "$install_files/valuesEks.yaml"
+# The fleet owns the metrics destination. Each app metric carries the lease's stage as its qualifier.
+metrics=false
+if (( ${#fixture_ids[@]} )); then
+  metrics=true
+  sed '/^      awsemf\/[^:]*:$/a\
+        log_group_name: /ci-fleet/migration-metrics\
+        log_stream_name: workloads
+' "$chart_dir/valuesEks.yaml" > "$install_files/valuesEks.yaml"
+else
+  cp "$chart_dir/valuesEks.yaml" "$install_files/valuesEks.yaml"
+fi
 jq -n --arg stage "$stage" --arg region "$AWS_REGION" --arg account "$ACCOUNT_ID" --arg cluster "$cluster" \
+  --argjson metrics "$metrics" \
   --arg repository "$repo" --arg tag "3.4.2@$digest" '
   {repository: $repository, tag: $tag} as $image |
-  {stageName: $stage, aws: {region: $region, account: $account, eksClusterName: $cluster},
+  {stageName: $stage, metrics: {cloudWatch: {enabled: $metrics}}, aws: {region: $region, account: $account, eksClusterName: $cluster},
    images: {migrationConsole: $image, installer: $image}}' > "$install_files/deployment-values.json"
 
 # The next runner requests a fresh session for this lease.

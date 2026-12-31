@@ -6,6 +6,10 @@ on:
         description: Prepare or remove the shared S3 bucket for this lease
         type: boolean
         default: false
+      cdc:
+        description: Include Jenkins end-to-end capture and replay (0040)
+        type: boolean
+        default: false
       backfill:
         description: Include Jenkins single-document backfill (0001)
         type: boolean
@@ -67,8 +71,9 @@ jobs:
           ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
           LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
           CACHE_REGISTRY: ${{ vars.FLEET_IMAGE_CACHE_REGISTRY }}
+          CDC: ${{ inputs.cdc }}
           BACKFILL: ${{ inputs.backfill }}
-          LEASE_STORAGE: ${{ inputs.lease_storage || inputs.backfill }}
+          LEASE_STORAGE: ${{ inputs.lease_storage || inputs.backfill || inputs.cdc }}
           EXECUTE_CHANGE_SET: ${{ inputs.execute }}
           CONSOLE: ${{ inputs.console }}
         run: bash .github/scripts/fleet-console/setup-test-infrastructure.sh

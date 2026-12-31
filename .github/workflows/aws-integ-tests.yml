@@ -39,6 +39,7 @@ jobs:
     with:
       lease: ${{ needs.request-lease.outputs.lease }}
       backfill: true
+      cdc: true
       execute: true
       console: true
 
@@ -74,8 +75,24 @@ jobs:
       backfill: true
       test_id: backfill-0001
 
+  cdc-simple-bulk:
+    name: End-to-end capture and replay (0040)
+    # The migration harness resets ma during teardown. Wait for 0001 to finish successfully.
+    needs: [authorize, request-lease, provision, single-document-backfill]
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/aws-ci-runtime.yml
+    with:
+      lease: ${{ needs.request-lease.outputs.lease }}
+      test_sha: ${{ needs.authorize.outputs.test_sha }}
+      check_deployment: true
+      console: true
+      test_id: cdc-0040
+
   cleanup:
-    needs: [request-lease, provision, create-vpc, single-document-backfill]
+    needs: [request-lease, provision, create-vpc, single-document-backfill, cdc-simple-bulk]
     if: always() && needs.request-lease.result == 'success' && needs.request-lease.outputs.lease != ''
     permissions:
       contents: read
@@ -83,6 +100,7 @@ jobs:
     uses: ./.github/workflows/aws-ci-cleanup.yml
     with:
       backfill: true
+      cdc: true
       lease: ${{ needs.request-lease.outputs.lease }}
       console: true
 

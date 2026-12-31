@@ -58,14 +58,22 @@ if (process.argv[3] === 'true') {
     'aws:RequestTag/eks-cluster-arn': sub('arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/migration-eks-cluster-${Stage}-${AWS::Region}'),
     'aws:RequestTag/kubernetes-namespace': 'ma',
     'aws:RequestTag/kubernetes-service-account': ['fleet-test-storage', 'migrations-service-account',
-      'migration-console-access-role', 'argo-workflow-executor', 'argo-test-workflow-executor'],
+      'migration-console-access-role', 'argo-workflow-executor', 'argo-test-workflow-executor', 'otel-collector'],
   } };
   delete resources.EKSInfraMigrationsPodIdentityRoleDefaultPolicy701D83EF;
   const bucket = 'arn:${AWS::Partition}:s3:::migrations-default-${AWS::AccountId}-${Stage}-${AWS::Region}';
+  const serviceAccount = 'aws:PrincipalTag/kubernetes-service-account';
+  const storage = { StringNotEquals: { [serviceAccount]: 'otel-collector' } };
   resources.EKSInfraMigrationsPodIdentityPolicy66E9CD0D.Properties.PolicyDocument.Statement = [
-    { Effect: 'Allow', Action: ['s3:GetBucketLocation', 's3:ListBucket', 's3:ListBucketMultipartUploads'], Resource: sub(bucket) },
+    { Effect: 'Allow', Action: ['s3:GetBucketLocation', 's3:ListBucket', 's3:ListBucketMultipartUploads'],
+      Resource: sub(bucket), Condition: storage },
     { Effect: 'Allow', Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:AbortMultipartUpload',
-      's3:ListMultipartUploadParts'], Resource: sub(bucket + '/*') },
+      's3:ListMultipartUploadParts'], Resource: sub(bucket + '/*'), Condition: storage },
+    { Effect: 'Allow', Action: ['cloudwatch:ListMetrics', 'cloudwatch:GetMetricData'], Resource: '*',
+      Condition: { StringEquals: { [serviceAccount]: 'migration-console-access-role', 'aws:RequestedRegion': sub('${AWS::Region}') } } },
+    { Effect: 'Allow', Action: 'logs:PutLogEvents',
+      Resource: sub('arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/ci-fleet/migration-metrics:log-stream:workloads'),
+      Condition: { StringEquals: { [serviceAccount]: 'otel-collector' } } },
   ];
   const { Properties, DependsOn, Type } = resources.EKSInfraMigrationConsolePodIdentityAssociationBCF7460B;
   resources.FleetTestStorageIdentity = { Type, DependsOn, Properties: { ...Properties, ServiceAccount: 'fleet-test-storage' } };

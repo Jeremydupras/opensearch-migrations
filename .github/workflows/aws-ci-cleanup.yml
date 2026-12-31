@@ -6,6 +6,10 @@ on:
         description: Remove the shared S3 bucket for this lease
         type: boolean
         default: false
+      cdc:
+        description: Include Jenkins end-to-end capture and replay (0040)
+        type: boolean
+        default: false
       backfill:
         description: Include Jenkins single-document backfill (0001)
         type: boolean
@@ -90,6 +94,11 @@ jobs:
         env: *session
         run: FLEET_TEST_ID=backfill-0001 bash .github/scripts/fleet-storage/delete-test-data.sh
 
+      - name: Remove and verify CDC snapshot and replay data
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' && inputs.cdc }}
+        env: *session
+        run: FLEET_TEST_ID=cdc-0040 bash .github/scripts/fleet-storage/delete-test-data.sh
+
   infrastructure-cleanup:
     name: Test infrastructure cleanup
     needs: user-cleanup
@@ -106,7 +115,11 @@ jobs:
       - name: Remove the backfill source, target and configuration
         if: inputs.backfill && steps.cluster.outputs.connected == 'true'
         env: *session
-        run: bash .github/scripts/fleet-backfill/cleanup.sh
+        run: FLEET_TEST_ID=backfill-0001 bash .github/scripts/fleet-backfill/cleanup.sh
+      - name: Remove the CDC source, target and configuration
+        if: ${{ !cancelled() && inputs.cdc && steps.cluster.outputs.connected == 'true' }}
+        env: *session
+        run: FLEET_TEST_ID=cdc-0040 bash .github/scripts/fleet-backfill/cleanup.sh
       - name: Remove the test namespace and access configuration
         if: ${{ !cancelled() && steps.cluster.outputs.connected == 'true' }}
         env: *session
@@ -117,7 +130,7 @@ jobs:
           kubectl delete validatingadmissionpolicybinding fleet-console-version --ignore-not-found
           kubectl delete validatingadmissionpolicy fleet-console-version --ignore-not-found
       - name: Delete the lease bucket after user cleanup
-        if: ${{ !cancelled() && steps.identity.outcome == 'success' && (inputs.lease_storage || inputs.backfill) }}
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' && (inputs.lease_storage || inputs.backfill || inputs.cdc) }}
         env: *session
         run: bash .github/scripts/fleet-storage/delete-bucket.sh
       - name: Delete the test stack and wait for CloudFormation
