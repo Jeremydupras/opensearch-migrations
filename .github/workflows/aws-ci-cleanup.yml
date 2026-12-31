@@ -73,7 +73,10 @@ jobs:
         id: cluster
         if: inputs.console
         env: *session
-        run: bash .github/scripts/fleet-console/connect-cleanup-cluster.sh
+        run: |
+          set -euo pipefail
+          installer=$(bash .github/scripts/fleet-console/connect-lease-cluster.sh cleanup)
+          if [[ -n "$installer" ]]; then echo "connected=true" >> "$GITHUB_OUTPUT"; fi
       - name: Uninstall Migration Assistant and reclaim its storage
         if: steps.cluster.outputs.connected == 'true'
         env: *session

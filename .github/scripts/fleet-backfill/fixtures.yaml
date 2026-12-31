@@ -1,4 +1,6 @@
 # Ephemeral, ClusterIP-only test fixtures on the leased EKS cluster's general-purpose nodes.
+global:
+  managedBy: fleet-test-infrastructure
 useDedicatedKarpenterPool: false
 nginxFrontend:
   name: backfill-0001-nginx
