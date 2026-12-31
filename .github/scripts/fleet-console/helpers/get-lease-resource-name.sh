@@ -4,8 +4,8 @@ set -euo pipefail
 slot=1
 case "${FLEET_LAYOUT:-single}/${FLEET_TEST_ID:-create-vpc}" in
   single/*|parallel/create-vpc) ;;
-  parallel/backfill-0001) slot=2 ;;
-  parallel/cdc-0040) slot=3 ;;
+  parallel/backfill) slot=2 ;;
+  parallel/cdc) slot=3 ;;
   *) echo "Unknown fleet deployment layout or test ID" >&2; exit 1 ;;
 esac
 cluster=cluster

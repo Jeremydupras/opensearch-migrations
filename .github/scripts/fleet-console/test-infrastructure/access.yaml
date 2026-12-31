@@ -21,10 +21,7 @@ spec:
       message: The fleet runtime requires a noninteractive session in the lease's console pod.
     - expression: >-
         object.command == ['/bin/bash', '-lc', 'console --version'] ||
-        (size(object.command) == 4 &&
-         object.command[0] == '/.venv/bin/python' && object.command[1] == '-c' && object.command[2] == FLEET_TEST_ADAPTER &&
-         ((object.command[3] == 'backfill-0001' && 'BACKFILL_ENABLED' == 'true') ||
-          (object.command[3] == 'cdc-0040' && 'CDC_ENABLED' == 'true')))
+        APPROVED_MIGRATION_COMMAND
       message: The runtime command is outside the lease's test suite.
 ---
 apiVersion: admissionregistration.k8s.io/v1
