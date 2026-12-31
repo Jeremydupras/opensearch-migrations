@@ -82,15 +82,6 @@ const slot = process.argv[4] ?? '1';
 if (!['1', '2', '3'].includes(slot)) throw new Error('Unknown fleet infrastructure slot');
 if (slot !== '1') {
   if (process.argv[3] !== 'true') throw new Error('Migration clusters require scoped storage');
-  // Each migration VPC has three private subnets and its own public NAT.
-  for (const [id, resource] of Object.entries(resources)) {
-    if (resource.Type === 'AWS::EC2::Route' && resource.Properties.NatGatewayId) {
-      resource.Properties.NatGatewayId = { Ref: 'VpcPublicSubnet1NATGateway4D7517AA' };
-    }
-    if (id.startsWith('VpcPublicSubnet2') || id.startsWith('VpcPublicSubnet3')) {
-      if (['AWS::EC2::EIP', 'AWS::EC2::NatGateway'].includes(resource.Type)) delete resources[id];
-    }
-  }
   delete template.Outputs.MigrationsExportString.Export;
 }
 // Update every reference, including role trust, subnet tags and CloudFormation outputs.
