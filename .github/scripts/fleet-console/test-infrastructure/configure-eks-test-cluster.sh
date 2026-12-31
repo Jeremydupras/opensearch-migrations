@@ -50,7 +50,8 @@ if [[ "${LEASE_STORAGE:-false}" == true ]]; then
   bucket=$(bash "$scripts/../../fleet-storage/get-lease-bucket-name.sh")
   kubectl create configmap "fleet-$FLEET_TEST_ID-storage" -n ma --dry-run=client -o yaml \
     --from-literal=BUCKET_URI="${prefix%/}" --from-literal=BUCKET_NAME="$bucket" \
-    --from-literal=ENDPOINT="" --from-literal=AWS_REGION="$AWS_REGION" --from-literal=SNAPSHOT_ROLE_ARN="" |
+    --from-literal=USE_LOCAL_STACK=false --from-literal=ENDPOINT="" --from-literal=ENDPOINT_HTTP="" \
+    --from-literal=AWS_REGION="$AWS_REGION" --from-literal=SNAPSHOT_ROLE_ARN="" |
     kubectl label --local -f - workflows.argoproj.io/configmap-type=Parameter -o yaml | kubectl apply -f -
   echo "Test storage is ready at $prefix."
 fi
