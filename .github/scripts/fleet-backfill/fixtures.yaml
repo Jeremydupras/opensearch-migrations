@@ -25,8 +25,5 @@ target:
   masterService: FLEET_TEST_ID-target-master
   nodeAffinity: null
   tolerations: []
-  image:
-    repository: public.ecr.aws/opensearchproject/opensearch
-    tag: "2.19.1"
   persistence:
     enabled: false

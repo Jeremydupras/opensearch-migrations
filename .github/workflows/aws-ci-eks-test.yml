@@ -14,6 +14,12 @@ on:
         description: Install source and target search clusters with S3 snapshot storage
         type: boolean
         default: false
+      source_image:
+        description: Tagged Elasticsearch source image for the search fixtures
+        type: string
+      target_image:
+        description: Tagged OpenSearch target image for the search fixtures
+        type: string
       lease:
         type: string
         required: true
@@ -31,6 +37,8 @@ jobs:
       # The EKS search fixtures use the bucket through a Pod Identity association.
       lease_storage: &storage ${{ inputs.lease_storage || inputs.search_fixtures }}
       search_fixtures: &fixtures ${{ inputs.search_fixtures }}
+      source_image: ${{ inputs.source_image }}
+      target_image: ${{ inputs.target_image }}
       test_id: ${{ inputs.test_id }}
       lease: ${{ inputs.lease }}
       backfill: ${{ inputs.test_id == 'backfill-0001' }}

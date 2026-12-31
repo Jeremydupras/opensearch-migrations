@@ -18,6 +18,12 @@ on:
         description: Install the source and target search clusters
         type: boolean
         default: false
+      source_image:
+        description: Tagged Elasticsearch source image for the search fixtures
+        type: string
+      target_image:
+        description: Tagged OpenSearch target image for the search fixtures
+        type: string
       cdc:
         description: Include Jenkins end-to-end capture and replay (0040)
         type: boolean
@@ -68,6 +74,14 @@ jobs:
             /.github/scripts/fleet-backfill/
             /.github/scripts/fleet-storage/
             /deployment/k8s/charts/aggregates/testClusters/
+      - name: Prepare the selected search cluster configuration
+        if: inputs.search_fixtures || inputs.source_image != '' || inputs.target_image != ''
+        env:
+          SEARCH_FIXTURES: ${{ inputs.search_fixtures }}
+          SOURCE_IMAGE: ${{ inputs.source_image }}
+          TARGET_IMAGE: ${{ inputs.target_image }}
+          FLEET_TEST_ID: ${{ inputs.test_id }}
+        run: ruby .github/scripts/fleet-backfill/prepare-fixtures.rb
       - name: Obtain credentials for this lease
         id: session
         uses: ./.github/actions/fleet-lease-credentials

@@ -38,6 +38,8 @@ jobs:
     with:
       test_id: backfill-0001
       search_fixtures: true
+      source_image: docker.elastic.co/elasticsearch/elasticsearch-oss:7.10.2
+      target_image: public.ecr.aws/opensearchproject/opensearch:2.19.1
       lease: ${{ needs.request-lease.outputs.lease }}
 
   eks-cdc-full-e2e-test:
@@ -47,6 +49,8 @@ jobs:
     with:
       test_id: cdc-0040
       search_fixtures: true
+      source_image: docker.elastic.co/elasticsearch/elasticsearch-oss:7.10.2
+      target_image: public.ecr.aws/opensearchproject/opensearch:2.19.1
       lease: ${{ needs.request-lease.outputs.lease }}
 
   cleanup:
