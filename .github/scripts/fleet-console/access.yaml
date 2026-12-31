@@ -16,9 +16,17 @@ spec:
   validations:
     - expression: >-
         request.namespace == 'ma' && request.name == 'migration-console-0' &&
-        object.container == 'console' && object.command == ['/bin/bash', '-lc', 'console --version'] &&
+        object.container == 'console' &&
         (!has(object.stdin) || !object.stdin) && (!has(object.tty) || !object.tty)
-      message: The fleet console session can only run the release version check.
+      message: The fleet runtime requires a noninteractive session in the lease's console pod.
+    - expression: >-
+        object.command == ['/bin/bash', '-lc', 'console --version'] ||
+        ('BACKFILL_ENABLED' == 'true' &&
+          (object.command == ['/.venv/bin/pytest', '/root/lib/integ_test/integ_test/ma_workflow_test.py',
+            '--test_ids=0001', '--source_version=ES_7.10', '--target_version=OS_2.19',
+            '--reuse_clusters', '--unique_id=fleet-0001', '-s'] ||
+           object.command == ['cat', '/root/lib/integ_test/results/fleet-0001/test_report.json']))
+      message: The runtime command is outside the lease's test suite.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

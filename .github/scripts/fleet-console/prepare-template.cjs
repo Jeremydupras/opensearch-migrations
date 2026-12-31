@@ -48,4 +48,26 @@ resources.FleetConsoleAccess = {
   },
 };
 template.Outputs.FleetConsoleInstallerArn = { Value: { 'Fn::GetAtt': [installer, 'Arn'] } };
+if (process.argv[3] === 'true') {
+  // Only this hook-approved variant may use snapshot storage. Remove the release role's
+  // other permissions before marking it as a backfill workload.
+  const pod = resources.EKSInfraMigrationsPodIdentityRole873942CE.Properties;
+  delete pod.ManagedPolicyArns;
+  pod.Tags = [{ Key: 'fleet-component', Value: 'backfill' }];
+  pod.AssumeRolePolicyDocument.Statement[0].Condition = { StringEquals: {
+    'aws:RequestTag/eks-cluster-arn': sub('arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/migration-eks-cluster-${Stage}-${AWS::Region}'),
+    'aws:RequestTag/kubernetes-namespace': 'ma',
+    'aws:RequestTag/kubernetes-service-account': ['fleet-backfill-source', 'migrations-service-account',
+      'migration-console-access-role', 'argo-workflow-executor', 'argo-test-workflow-executor'],
+  } };
+  delete resources.EKSInfraMigrationsPodIdentityRoleDefaultPolicy701D83EF;
+  const bucket = 'arn:${AWS::Partition}:s3:::migrations-default-${AWS::AccountId}-${Stage}-${AWS::Region}';
+  resources.EKSInfraMigrationsPodIdentityPolicy66E9CD0D.Properties.PolicyDocument.Statement = [
+    { Effect: 'Allow', Action: ['s3:GetBucketLocation', 's3:ListBucket', 's3:ListBucketMultipartUploads'], Resource: sub(bucket) },
+    { Effect: 'Allow', Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:AbortMultipartUpload',
+      's3:ListMultipartUploadParts'], Resource: sub(bucket + '/*') },
+  ];
+  const { Properties, DependsOn, Type } = resources.EKSInfraMigrationConsolePodIdentityAssociationBCF7460B;
+  resources.FleetBackfillSourceIdentity = { Type, DependsOn, Properties: { ...Properties, ServiceAccount: 'fleet-backfill-source' } };
+}
 fs.writeFileSync(path, JSON.stringify(template));
