@@ -59,9 +59,8 @@ jobs:
 
   single-document-backfill:
     name: Single-document backfill (0001)
-    # The Jenkins harness resets migration CRs across the shared ma namespace.
-    needs: [authorize, request-lease, provision, create-vpc]
-    if: ${{ !cancelled() && needs.provision.result == 'success' }}
+    # The sibling console check only reads the version. Backfill owns the migration reset in ma.
+    needs: [authorize, request-lease, provision]
     permissions:
       actions: read
       contents: read
