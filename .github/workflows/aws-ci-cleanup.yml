@@ -3,7 +3,7 @@ on:
   workflow_call:
     inputs:
       lease_storage:
-        description: Prepare or remove the shared S3 bucket for this lease
+        description: Remove the shared S3 bucket for this lease
         type: boolean
         default: false
       backfill:
@@ -20,17 +20,24 @@ on:
 
 permissions: {}
 
+env:
+  LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
+  ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
+  AWS_REGION: us-east-1
+
 jobs:
-  cleanup:
-    if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+  user-cleanup:
+    name: Test user cleanup
+    if: inputs.console && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    permissions:
+    timeout-minutes: 45
+    permissions: &permissions
       contents: read
       id-token: write
     steps:
-      - name: Check out the lease action from the pilot revision
+      - &checkout
+        name: Check out the lease action from the pilot revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -41,37 +48,84 @@ jobs:
             /.github/scripts/fleet-console/
             /.github/scripts/fleet-backfill/
             /.github/scripts/fleet-storage/
-      - name: Obtain credentials for this lease
+      - &credentials
+        name: Obtain credentials for this lease
         id: session
         uses: ./.github/actions/fleet-lease-credentials
         with:
           lease: ${{ inputs.lease }}
           api-url: ${{ vars.FLEET_LEASE_API_URL }}
-      - name: Uninstall the deployment and delete the leased stack
-        env:
+      - &identity
+        name: Verify the cleanup session for this lease
+        id: identity
+        env: &session
           AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
           AWS_SESSION_TOKEN: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
-          BACKFILL: ${{ inputs.backfill }}
-          LEASE_STORAGE: ${{ inputs.lease_storage || inputs.backfill }}
-          CLEAN_CONSOLE: ${{ inputs.console }}
-          AWS_REGION: us-east-1
-          ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
-          LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
+          KUBECONFIG: ${{ runner.temp }}/cleanup-kubeconfig
         run: |
           set -euo pipefail
+          [[ "$LEASE_ID" =~ ^L[0-9]{16}$ && "$ACCOUNT_ID" =~ ^[0-9]{12}$ && "$AWS_REGION" == us-east-1 ]]
           caller=$(aws sts get-caller-identity --query Arn --output text)
-          [[ "$caller" == "arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-GHA-CFN-cleanup/${LEASE_ID}-cleanup-"* ]] || { echo "::error::Unexpected fleet account, role or registry"; exit 1; }
-          stack="MA-ekscvpc-${LEASE_ID}-$AWS_REGION"
-          if [[ "$CLEAN_CONSOLE" == true ]]; then
-            bash .github/scripts/fleet-console/cleanup.sh
-          fi
-          python3 .github/scripts/fleet-console/stack_progress.py delete "$stack"
-          if [[ "$LEASE_STORAGE" == true ]]; then
-            bash .github/scripts/fleet-storage/delete-bucket.sh
-          fi
+          [[ "$caller" == "arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-GHA-CFN-cleanup/${LEASE_ID}-cleanup-"* ]]
+      - &connect
+        name: Connect to the leased cluster if setup reached installation
+        id: cluster
+        if: inputs.console
+        env: *session
+        run: |
+          set -euo pipefail
+          installer=$(bash .github/scripts/fleet-console/connect-lease-cluster.sh cleanup)
+          if [[ -n "$installer" ]]; then echo "connected=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Uninstall Migration Assistant and reclaim its storage
+        if: steps.cluster.outputs.connected == 'true'
+        env: *session
+        run: bash .github/scripts/fleet-console/user-uninstall.sh
+      - name: Verify the user installation is gone while the cluster is still running
+        if: ${{ !cancelled() && steps.cluster.outputs.connected == 'true' }}
+        env: *session
+        run: bash .github/scripts/fleet-console/verify-user-uninstall.sh
+      - name: Remove and verify backfill snapshot data
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' && inputs.backfill }}
+        env: *session
+        run: FLEET_TEST_ID=backfill-0001 bash .github/scripts/fleet-storage/delete-test-data.sh
 
-      - name: Verify user teardown before releasing the lease
+  infrastructure-cleanup:
+    name: Test infrastructure cleanup
+    needs: user-cleanup
+    if: always() && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+    environment: migrations-ci-pool-1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions: *permissions
+    steps:
+      - *checkout
+      - *credentials
+      - *identity
+      - *connect
+      - name: Remove the backfill source, target and configuration
+        if: inputs.backfill && steps.cluster.outputs.connected == 'true'
+        env: *session
+        run: bash .github/scripts/fleet-backfill/cleanup.sh
+      - name: Remove the test namespace and access configuration
+        if: ${{ !cancelled() && steps.cluster.outputs.connected == 'true' }}
+        env: *session
+        run: |
+          set -euo pipefail
+          kubectl delete rolebinding fleet-console-version -n ma --ignore-not-found
+          kubectl delete namespace ma --ignore-not-found --wait --timeout=5m
+          kubectl delete validatingadmissionpolicybinding fleet-console-version --ignore-not-found
+          kubectl delete validatingadmissionpolicy fleet-console-version --ignore-not-found
+      - name: Delete the lease bucket after user cleanup
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' && (inputs.lease_storage || inputs.backfill) }}
+        env: *session
+        run: bash .github/scripts/fleet-storage/delete-bucket.sh
+      - name: Delete the test stack and wait for CloudFormation
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+        env: *session
+        run: python3 .github/scripts/fleet-console/stack_progress.py delete "MA-ekscvpc-${LEASE_ID}-$AWS_REGION"
+
+      - name: Verify the leased account before release
         if: ${{ !cancelled() && steps.session.outcome == 'success' }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
@@ -102,7 +156,7 @@ jobs:
                 if (result.lease_id !== lease || !Array.isArray(result.remaining)) throw new Error('Invalid cleanup inventory');
                 if (result.status === 'clean' && result.remaining.length === 0) {
                   core.info('Inventory complete. No resources remain for this lease.');
-                  await core.summary.addRaw('Verified user cleanup for ' + lease).write();
+                  await core.summary.addRaw('Verified final lease inventory for ' + lease).write();
                   return;
                 }
                 if (result.status !== 'pending') {
@@ -116,6 +170,6 @@ jobs:
               }
               await new Promise(resolve => setTimeout(resolve, 10_000));
             }
-            const failure = 'User cleanup failed for ' + lease + '\n' + last;
+            const failure = 'Final lease verification failed for ' + lease + '\n' + last;
             await core.summary.addCodeBlock(failure).write();
             core.setFailed(failure);

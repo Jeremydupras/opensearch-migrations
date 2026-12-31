@@ -40,13 +40,7 @@ if [[ "$EXECUTE_CHANGE_SET" != true ]]; then exit 0; fi
 if [[ "${LEASE_STORAGE:-false}" == true ]]; then bash "$scripts/../fleet-storage/create-bucket.sh"; fi
 if [[ "$CONSOLE" != true ]]; then exit 0; fi
 
-installer=$(aws cloudformation describe-stacks --stack-name "$stack" --output json |
-  jq -er --arg stack "$stack" --arg lease "$LEASE_ID" '
-    .Stacks | select(length == 1) | .[0] | select(.StackName == $stack and .StackStatus == "CREATE_COMPLETE"
-      and any(.Tags[]; .Key == "fleet-lease-id" and .Value == $lease)) |
-    .Outputs[] | select(.OutputKey == "FleetConsoleInstallerArn") | .OutputValue')
-[[ "$installer" == "arn:aws:iam::${ACCOUNT_ID}:role/${stack:0:25}-EKSInfraMigrationsEKSClus-"???????????? ]] || { echo "::error::Unexpected installer role for this stack"; exit 1; }
-aws eks update-kubeconfig --name "$cluster" --alias "$cluster" --role-arn "$installer"
+installer=$(bash "$scripts/connect-lease-cluster.sh" setup)
 
 [[ "$CACHE_REGISTRY" =~ ^[0-9]{12}\.dkr\.ecr\.us-east-1\.amazonaws\.com$ ]] || { echo "::error::Unexpected ECR cache registry"; exit 1; }
 mkdir -m 700 "$DOCKER_CONFIG"
