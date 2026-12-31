@@ -57,7 +57,7 @@ jobs:
 
   runtime:
     if: inputs.pilot == 'create-vpc-execute' || inputs.pilot == 'create-vpc-console'
-    needs: [authorize, request-lease, create-vpc]
+    needs: [request-lease, create-vpc]
     permissions:
       actions: read
       contents: read
@@ -65,7 +65,6 @@ jobs:
     uses: ./.github/workflows/aws-ci-runtime.yml
     with:
       lease: ${{ needs.request-lease.outputs.lease }}
-      test_sha: ${{ needs.authorize.outputs.test_sha }}
       check_deployment: true
       console: ${{ inputs.pilot == 'create-vpc-console' }}
 

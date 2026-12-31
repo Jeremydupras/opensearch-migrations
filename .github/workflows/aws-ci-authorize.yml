@@ -31,3 +31,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/authorize-fleet-run.py
+      - name: Verify the selected test uses the trusted runtime launchers
+        env:
+          TEST_SHA: ${{ steps.revision.outputs.test_sha }}
+        run: bash .github/scripts/verify-fleet-launchers.sh
