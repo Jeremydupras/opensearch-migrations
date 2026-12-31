@@ -36,7 +36,12 @@ class FleetFixtures:
         find_cluster = case.argo_service.get_cluster_from_configmap
 
         def find_fixture(prefix):
-            name = f"{prefix}-{self.test_id}-migration-config"
+            # The released harness asks for a version-specific prefix. Each lease
+            # cluster has exactly one source and target for this test.
+            role = prefix.split("-", 1)[0]
+            if role not in ("source", "target"):
+                raise ValueError(f"Unknown fixture role in {prefix}")
+            name = f"{role}-{self.test_id}-migration-config"
             cluster = find_cluster(name)
             if cluster is None:
                 raise AssertionError(f"Missing prepared cluster fixture {name}")
@@ -45,13 +50,22 @@ class FleetFixtures:
         case.argo_service.get_cluster_from_configmap = find_fixture
 
 
+def fixture_version(role, test_id):
+    config = subprocess.check_output([
+        "kubectl", "-n", "ma", "get", "configmap", f"{role}-{test_id}-migration-config",
+        "-o", "jsonpath={.data.cluster-config}",
+    ], text=True)
+    return json.loads(config)["version"]
+
+
 def run(test_id):
     number, expected_class = CASES[test_id]
     run_id = f"fleet-{number}"
     report = SUITE / "results" / run_id / "test_report.json"
     report.unlink(missing_ok=True)
     args = [str(SUITE / "integ_test/ma_workflow_test.py"), f"--test_ids={number}",
-            "--source_version=ES_7.10", "--target_version=OS_2.19", "--reuse_clusters",
+            f"--source_version={fixture_version('source', test_id)}",
+            f"--target_version={fixture_version('target', test_id)}", "--reuse_clusters",
             f"--unique_id={run_id}", "-s"]
     if test_id == "cdc-0040":
         args.append("--capture_proxy_service_type=ClusterIP")

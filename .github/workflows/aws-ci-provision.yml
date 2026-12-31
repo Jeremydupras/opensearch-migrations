@@ -14,6 +14,16 @@ on:
         description: Prepare an S3 bucket for this test
         type: boolean
         default: false
+      search_fixtures:
+        description: Install the source and target search clusters
+        type: boolean
+        default: false
+      source_image:
+        description: Tagged Elasticsearch source image for the search fixtures
+        type: string
+      target_image:
+        description: Tagged OpenSearch target image for the search fixtures
+        type: string
       cdc:
         description: Include Jenkins end-to-end capture and replay (0040)
         type: boolean
@@ -64,6 +74,14 @@ jobs:
             /.github/scripts/fleet-backfill/
             /.github/scripts/fleet-storage/
             /deployment/k8s/charts/aggregates/testClusters/
+      - name: Validate the selected search cluster images
+        if: inputs.search_fixtures || inputs.source_image != '' || inputs.target_image != ''
+        env:
+          SEARCH_FIXTURES: ${{ inputs.search_fixtures }}
+          SOURCE_IMAGE: ${{ inputs.source_image }}
+          TARGET_IMAGE: ${{ inputs.target_image }}
+          FLEET_TEST_ID: ${{ inputs.test_id }}
+        run: bash .github/scripts/fleet-backfill/setup.sh --validate
       - name: Obtain credentials for this lease
         id: session
         uses: ./.github/actions/fleet-lease-credentials
@@ -81,10 +99,13 @@ jobs:
           LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
           CACHE_REGISTRY: ${{ vars.FLEET_IMAGE_CACHE_REGISTRY }}
           CDC: ${{ inputs.cdc }}
-          FLEET_TEST_ID: ${{ inputs.backfill && 'backfill-0001' || inputs.cdc && 'cdc-0040' || inputs.test_id }}
+          FLEET_TEST_ID: ${{ inputs.test_id }}
           FLEET_LAYOUT: ${{ inputs.scope != 'all' && 'parallel' || 'single' }}
           BACKFILL: ${{ inputs.backfill }}
-          LEASE_STORAGE: ${{ inputs.lease_storage || inputs.backfill || inputs.cdc }}
+          LEASE_STORAGE: ${{ inputs.lease_storage }}
+          SEARCH_FIXTURES: ${{ inputs.search_fixtures }}
+          SOURCE_IMAGE: ${{ inputs.source_image }}
+          TARGET_IMAGE: ${{ inputs.target_image }}
           EXECUTE_CHANGE_SET: ${{ inputs.execute }}
           CONSOLE: ${{ inputs.console }}
         run: bash .github/scripts/fleet-console/setup-lease-stack.sh

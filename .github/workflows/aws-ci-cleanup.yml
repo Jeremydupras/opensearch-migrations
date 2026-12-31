@@ -14,12 +14,8 @@ on:
         description: Cluster and fixture to clean
         type: string
         default: create-vpc
-      cdc:
-        description: Include Jenkins end-to-end capture and replay (0040)
-        type: boolean
-        default: false
-      backfill:
-        description: Include Jenkins single-document backfill (0001)
+      search_fixtures:
+        description: Remove the source and target search clusters
         type: boolean
         default: false
       console:
@@ -41,17 +37,18 @@ env:
 
 jobs:
   user-cleanup:
-    name: Test user cleanup
-    if: inputs.scope != 'verify' && inputs.console && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
+    name: User cleanup
+    if: (inputs.console || inputs.lease_storage) && inputs.scope != 'verify' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    permissions: &permissions
+    permissions: &cleanup-permissions
       contents: read
       id-token: write
     steps:
       - &checkout
         name: Check out the lease action from the pilot revision
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -62,22 +59,24 @@ jobs:
             /.github/scripts/fleet-console/
             /.github/scripts/fleet-backfill/
             /.github/scripts/fleet-storage/
-      - &credentials
-        name: Obtain credentials for this lease
+      - &cluster-session
+        name: Obtain credentials for cluster cleanup
         id: session
+        if: inputs.console || inputs.lease_storage
         uses: ./.github/actions/fleet-lease-credentials
-        with:
+        with: &credential-inputs
           lease: ${{ inputs.lease }}
           api-url: ${{ vars.FLEET_LEASE_API_URL }}
-      - &identity
-        name: Verify the cleanup session for this lease
+      - &cluster-identity
+        name: Verify the cluster cleanup session
         id: identity
+        if: inputs.console || inputs.lease_storage
         env: &session
           AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.session.outputs.AWS_SECRET_ACCESS_KEY }}
           AWS_SESSION_TOKEN: ${{ steps.session.outputs.AWS_SESSION_TOKEN }}
           KUBECONFIG: ${{ runner.temp }}/cleanup-kubeconfig
-        run: |
+        run: &verify-identity |
           set -euo pipefail
           [[ "$LEASE_ID" =~ ^L[0-9]{16}$ && "$ACCOUNT_ID" =~ ^[0-9]{12}$ && "$AWS_REGION" == us-east-1 ]]
           caller=$(aws sts get-caller-identity --query Arn --output text)
@@ -91,47 +90,43 @@ jobs:
           set -euo pipefail
           installer=$(bash .github/scripts/fleet-console/connect-lease-cluster.sh cleanup)
           if [[ -n "$installer" ]]; then echo "connected=true" >> "$GITHUB_OUTPUT"; fi
+
       - name: Uninstall Migration Assistant and reclaim its storage
-        if: steps.cluster.outputs.connected == 'true'
+        if: &connected ${{ !cancelled() && steps.cluster.outputs.connected == 'true' }}
         env: *session
         run: bash .github/scripts/fleet-console/user-uninstall.sh
-      - name: Verify the user installation is gone while the cluster is still running
-        if: ${{ !cancelled() && steps.cluster.outputs.connected == 'true' }}
+      - name: Remove this test's S3 data
+        if: &test-data ${{ !cancelled() && steps.identity.outcome == 'success' && inputs.lease_storage }}
+        env: *session
+        run: bash .github/scripts/fleet-storage/test-data.sh delete
+      - name: Verify user cleanup on the running cluster
+        if: *connected
         env: *session
         run: bash .github/scripts/fleet-console/verify-user-uninstall.sh
-      - name: Remove and verify backfill snapshot data
-        if: ${{ !cancelled() && steps.identity.outcome == 'success' && (inputs.test_id == 'backfill-0001' || inputs.backfill) }}
+      - name: Verify this test's S3 prefix is empty
+        if: *test-data
         env: *session
-        run: FLEET_TEST_ID=backfill-0001 bash .github/scripts/fleet-storage/delete-test-data.sh
-
-      - name: Remove and verify CDC snapshot and replay data
-        if: ${{ !cancelled() && steps.identity.outcome == 'success' && (inputs.test_id == 'cdc-0040' || inputs.cdc) }}
-        env: *session
-        run: FLEET_TEST_ID=cdc-0040 bash .github/scripts/fleet-storage/delete-test-data.sh
+        run: bash .github/scripts/fleet-storage/test-data.sh verify
 
   infrastructure-cleanup:
-    name: Test cluster infrastructure cleanup
+    name: Test infrastructure cleanup
     needs: user-cleanup
     if: always() && inputs.scope != 'verify' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    permissions: *permissions
+    timeout-minutes: 105
+    permissions: *cleanup-permissions
     steps:
       - *checkout
-      - *credentials
-      - *identity
+      - *cluster-session
+      - *cluster-identity
       - *connect
-      - name: Remove the backfill source, target and configuration
-        if: (inputs.test_id == 'backfill-0001' || inputs.backfill) && steps.cluster.outputs.connected == 'true'
+      - name: Remove the test's source and target search fixtures
+        if: ${{ !cancelled() && steps.cluster.outputs.connected == 'true' && inputs.search_fixtures }}
         env: *session
-        run: FLEET_TEST_ID=backfill-0001 bash .github/scripts/fleet-backfill/cleanup.sh
-      - name: Remove the CDC source, target and configuration
-        if: ${{ !cancelled() && (inputs.test_id == 'cdc-0040' || inputs.cdc) && steps.cluster.outputs.connected == 'true' }}
-        env: *session
-        run: FLEET_TEST_ID=cdc-0040 bash .github/scripts/fleet-backfill/cleanup.sh
+        run: bash .github/scripts/fleet-backfill/cleanup.sh
       - name: Remove the test namespace and access configuration
-        if: ${{ !cancelled() && steps.cluster.outputs.connected == 'true' }}
+        if: *connected
         env: *session
         run: |
           set -euo pipefail
@@ -139,31 +134,58 @@ jobs:
           kubectl delete namespace ma --ignore-not-found --wait --timeout=5m
           kubectl delete validatingadmissionpolicybinding fleet-console-version --ignore-not-found
           kubectl delete validatingadmissionpolicy fleet-console-version --ignore-not-found
+      - name: Verify test namespace and access configuration cleanup
+        if: *connected
+        env: *session
+        run: |
+          set -euo pipefail
+          remaining=$(kubectl get namespace/ma validatingadmissionpolicybinding/fleet-console-version \
+            validatingadmissionpolicy/fleet-console-version --ignore-not-found -o name)
+          if [[ -n "$remaining" ]]; then printf '::error::Test resources remain:\n%s\n' "$remaining"; exit 1; fi
 
-  stack-cleanup:
-    name: Delete test infrastructure
-    needs: infrastructure-cleanup
-    if: always() && inputs.scope != 'verify' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
-    environment: migrations-ci-pool-1
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    permissions: *permissions
-    steps:
-      - *checkout
-      - *credentials
-      - *identity
-      - name: Delete the lease bucket after user cleanup
-        if: ${{ !cancelled() && steps.identity.outcome == 'success' && (inputs.lease_storage || inputs.backfill || inputs.cdc) }}
-        env: *session
+      # The cluster teardown can use most of a one-hour session. Refresh before the stack waiter.
+      - name: Obtain fresh credentials for AWS infrastructure cleanup
+        id: aws-session
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: ./.github/actions/fleet-lease-credentials
+        with: *credential-inputs
+      - name: Verify the AWS infrastructure cleanup session
+        id: aws-identity
+        if: ${{ !cancelled() && steps.aws-session.outcome == 'success' }}
+        env: &aws-session
+          AWS_ACCESS_KEY_ID: ${{ steps.aws-session.outputs.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.aws-session.outputs.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ steps.aws-session.outputs.AWS_SESSION_TOKEN }}
+        run: *verify-identity
+      - name: Delete the test bucket
+        if: &bucket ${{ !cancelled() && steps.aws-identity.outcome == 'success' && inputs.lease_storage }}
+        env: *aws-session
         run: bash .github/scripts/fleet-storage/delete-bucket.sh
-      - name: Delete the test stack and wait for CloudFormation
-        if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
-        env: *session
-        run: python3 .github/scripts/fleet-console/stack_progress.py delete "$(bash .github/scripts/fleet-console/resource-name.sh stack)"
+      - name: Delete the test stack
+        if: &aws-cleanup ${{ !cancelled() && steps.aws-identity.outcome == 'success' }}
+        env: *aws-session
+        run: |
+          set -euo pipefail
+          stack=$(bash .github/scripts/fleet-console/resource-name.sh stack)
+          aws cloudformation delete-stack --stack-name "$stack"
+      - name: Verify test bucket deletion
+        if: *bucket
+        env: *aws-session
+        run: |
+          set -euo pipefail
+          bucket=$(bash .github/scripts/fleet-storage/bucket-name.sh)
+          aws s3api wait bucket-not-exists --bucket "$bucket" --expected-bucket-owner "$ACCOUNT_ID"
+      - name: Verify test stack deletion
+        if: *aws-cleanup
+        env: *aws-session
+        run: |
+          set -euo pipefail
+          stack=$(bash .github/scripts/fleet-console/resource-name.sh stack)
+          python3 .github/scripts/fleet-console/stack_progress.py wait-delete "$stack"
 
   verify:
     name: Verify the leased account
-    needs: stack-cleanup
+    needs: infrastructure-cleanup
     if: always() && inputs.scope != 'cluster' && github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
