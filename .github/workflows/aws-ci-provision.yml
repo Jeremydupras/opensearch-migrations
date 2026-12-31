@@ -24,14 +24,10 @@ on:
       target_image:
         description: Tagged OpenSearch target image for the search fixtures
         type: string
-      cdc:
-        description: Include Jenkins end-to-end capture and replay (0040)
-        type: boolean
-        default: false
-      backfill:
-        description: Include Jenkins single-document backfill (0001)
-        type: boolean
-        default: false
+      case_ids:
+        description: Comma-separated Jenkins migration cases to run sequentially on this cluster
+        type: string
+        default: ''
       console:
         description: Run the Jenkins Create-VPC console milestone
         type: boolean
@@ -99,10 +95,9 @@ jobs:
           ACCOUNT_ID: ${{ fromJSON(inputs.lease).account_id }}
           LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
           CACHE_REGISTRY: ${{ vars.FLEET_IMAGE_CACHE_REGISTRY }}
-          CDC: ${{ inputs.cdc }}
+          CASE_IDS: ${{ inputs.case_ids }}
           FLEET_TEST_ID: ${{ inputs.test_id }}
           FLEET_LAYOUT: ${{ inputs.scope != 'all' && 'parallel' || 'single' }}
-          BACKFILL: ${{ inputs.backfill }}
           LEASE_STORAGE: ${{ inputs.lease_storage }}
           SEARCH_FIXTURES: ${{ inputs.search_fixtures }}
           SOURCE_IMAGE: ${{ inputs.source_image }}

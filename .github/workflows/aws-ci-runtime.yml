@@ -10,10 +10,10 @@ on:
         description: Stable fixture and S3 namespace for this test
         type: string
         default: create-vpc
-      backfill:
-        description: Include Jenkins single-document backfill (0001)
-        type: boolean
-        default: false
+      case_ids:
+        description: Comma-separated Jenkins migration cases to run sequentially on this cluster
+        type: string
+        default: ''
       console:
         description: Run the Jenkins Create-VPC console milestone
         type: boolean
@@ -34,7 +34,7 @@ jobs:
     if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (inputs.test_id == 'cdc-0040' && 110) || (inputs.backfill && 65) || 30 }}
+    timeout-minutes: ${{ (inputs.test_id == 'cdc' && 110) || (inputs.case_ids != '' && 130) || 30 }}
     permissions:
       actions: read
       contents: read
@@ -110,9 +110,9 @@ jobs:
               .cluster | .arn == $arn and .status == "ACTIVE" and
               .tags["aws:cloudformation:stack-name"] == $stack' >/dev/null
           echo "Runtime confirmed stack $stack and active cluster $cluster."
-      - name: Run the selected test and report its exit status
+      - name: Run the suite and report case results
         id: test
-        timeout-minutes: ${{ (inputs.test_id == 'cdc-0040' && 100) || (inputs.backfill && 55) || 20 }}
+        timeout-minutes: ${{ (inputs.test_id == 'cdc' && 100) || (inputs.case_ids != '' && 120) || 20 }}
         if: inputs.console && inputs.check_deployment
         env:
           AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
@@ -123,7 +123,7 @@ jobs:
           LEASE_ID: ${{ fromJSON(inputs.lease).lease_id }}
           FLEET_LAYOUT: ${{ inputs.parallel_clusters && 'parallel' || 'single' }}
           FLEET_TEST_ID: ${{ inputs.test_id }}
-          BACKFILL: ${{ inputs.backfill }}
+          CASE_IDS: ${{ inputs.case_ids }}
         run: |
           set -euo pipefail
           export KUBECONFIG="$RUNNER_TEMP/console-kubeconfig"
@@ -135,12 +135,12 @@ jobs:
           aws eks update-kubeconfig --name "$cluster" --alias "$cluster"
           expected="arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-runtime/${LEASE_ID}-runtime-test"
           kubectl auth whoami -o json | jq -e --arg user "$expected" '.status.userInfo.username == $user' >/dev/null
-          if [[ "$BACKFILL" == true || "$FLEET_TEST_ID" == cdc-0040 ]]; then
+          if [[ -n "$CASE_IDS" ]]; then
             FLEET_S3_BUCKET=$(bash .github/scripts/fleet-storage/get-lease-bucket-name.sh)
             FLEET_S3_URI=$(bash .github/scripts/fleet-storage/get-test-s3-uri.sh)
             export FLEET_S3_BUCKET FLEET_S3_URI
             echo "Test $FLEET_TEST_ID uses $FLEET_S3_URI."
-            echo "Running $FLEET_TEST_ID against its prepared source and target."
+            echo "Running Jenkins cases $CASE_IDS sequentially against the $FLEET_TEST_ID source and target."
             bash .github/scripts/fleet-tests/run-migration-test-in-console.sh
           else
             echo "Running console --version in ma/migration-console-0."

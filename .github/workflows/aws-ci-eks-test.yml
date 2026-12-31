@@ -1,4 +1,4 @@
-name: Run one EKS test on its leased cluster
+name: Run an EKS test suite on its leased cluster
 
 on:
   workflow_call:
@@ -6,6 +6,10 @@ on:
       test_id:
         type: string
         required: true
+      case_ids:
+        description: Comma-separated Jenkins migration cases to run sequentially on this cluster
+        type: string
+        default: ''
       lease_storage:
         description: Use a lease-scoped S3 bucket and per-test data prefix
         type: boolean
@@ -41,8 +45,7 @@ jobs:
       target_image: ${{ inputs.target_image }}
       test_id: ${{ inputs.test_id }}
       lease: ${{ inputs.lease }}
-      backfill: ${{ inputs.test_id == 'backfill-0001' }}
-      cdc: ${{ inputs.test_id == 'cdc-0040' }}
+      case_ids: ${{ inputs.case_ids }}
       execute: true
       console: true
 
@@ -59,7 +62,7 @@ jobs:
       test_id: ${{ inputs.test_id }}
       check_deployment: true
       console: true
-      backfill: ${{ inputs.test_id == 'backfill-0001' }}
+      case_ids: ${{ inputs.case_ids }}
 
   cleanup:
     needs: [provision, runtime]

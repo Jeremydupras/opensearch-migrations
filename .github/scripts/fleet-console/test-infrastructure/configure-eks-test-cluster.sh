@@ -30,17 +30,26 @@ echo "${digest#sha256:}  $tmp/manifest" | sha256sum -c -
 kubectl create namespace ma --dry-run=client -o yaml | kubectl apply -f -
 runtime_user="arn:aws:sts::${ACCOUNT_ID}:assumed-role/ci-runtime/${LEASE_ID}-runtime-test"
 # Only the exact adapter from the trusted provision checkout may run inside the console.
-python3 - "$scripts" "$runtime_user" "${BACKFILL:-false}" "${CDC:-false}" > "$tmp/access.yaml" <<'PYTHON'
+python3 - "$scripts" "$runtime_user" "$FLEET_TEST_ID" "$CASE_IDS" > "$tmp/access.yaml" <<'PYTHON'
 import json
+import re
 import sys
 from pathlib import Path
 
-scripts, user, backfill, cdc = sys.argv[1:]
+scripts, user, suite, case_ids = sys.argv[1:]
 root = Path(scripts)
 policy = (root / "access.yaml").read_text()
 adapter = (root.parents[1] / "fleet-tests/run-jenkins-migration-test.py").read_text().rstrip("\n")
-print(policy.replace("RUNTIME_USER", user).replace("BACKFILL_ENABLED", backfill).replace("CDC_ENABLED", cdc)
-      .replace("FLEET_TEST_ADAPTER", json.dumps(adapter)))
+approved = "false"
+if case_ids:
+    ids = case_ids.split(",")
+    if not all(re.fullmatch(r"[0-9]{4}", value) for value in ids) or len(set(ids)) != len(ids):
+        raise ValueError(f"Expected distinct four-digit Jenkins case IDs, got {case_ids!r}")
+    command = ["/.venv/bin/python", "-c", adapter, suite, case_ids]
+    approved = "object.command == " + json.dumps(command)
+elif suite != "create-vpc":
+    raise ValueError(f"No Jenkins cases configured for {suite}")
+print(policy.replace("RUNTIME_USER", user).replace("APPROVED_MIGRATION_COMMAND", approved))
 PYTHON
 kubectl apply -f "$tmp/access.yaml"
 policy=validatingadmissionpolicy/fleet-console-version
@@ -68,7 +77,7 @@ kubectl create rolebinding fleet-console-version -n ma --role=fleet-console-vers
   --dry-run=client -o yaml | kubectl apply -f -
 
 metrics=false
-if [[ "$BACKFILL" == true || "$CDC" == true ]]; then
+if [[ -n "$CASE_IDS" ]]; then
   metrics=true
   stage="${stage}-$FLEET_TEST_ID"
 fi
