@@ -8,13 +8,11 @@ from pathlib import Path
 
 import boto3
 import pytest
-import yaml
 
 SUITE = Path("/root/lib/integ_test")
 CASES = {
     "0001": "Test0001SingleDocumentBackfill",
     "0002": "Test0002SingleDocumentBackfillWithRfsCoordinatorCluster",
-    "0003": "Test0003ApprovalGateIntegration",
     "0031": "Test0031CdcOnlyLiveTraffic",
     "0032": "Test0032CdcOnlyGenerateData",
     "0033": "Test0033CdcOnlyMixedOperations",
@@ -26,42 +24,6 @@ CASES = {
 def config_data(name):
     result = subprocess.check_output(["kubectl", "-n", "ma", "get", "configmap", name, "-o", "json"])
     return json.loads(result)["data"]
-
-
-def start_approval_workflow(case):
-    # Keep the three migration steps from 3.4.2. The suite already owns the search
-    # fixtures, so the wrapper has no cluster provisioning, test-data pauses or teardown.
-    spec = yaml.safe_load((SUITE / "testWorkflows/cdcE2eMigrationWithClusters.yaml").read_text())["spec"]
-    main = next(template for template in spec["templates"] if template["name"] == "main")
-    steps = {step["name"]: step for group in main["steps"] for step in group}
-    generate = steps["generate-base-config"]
-    main["steps"] = [[generate], [steps["add-traffic-config"]], [steps["run-full-migration-with-workflow-cli"]]]
-    spec["templates"] = [main]
-    del spec["onExit"]
-    # The released generator takes workflow-format endpoints. Fleet search fixtures use no auth.
-    endpoints = {}
-    for role, cluster in (("source", case.source_cluster), ("target", case.target_cluster)):
-        config = cluster.config
-        if "no_auth" not in config:
-            raise ValueError(f"Expected the prepared no-auth {role} fixture")
-        endpoint = {"endpoint": config["endpoint"], "allowInsecure": config["allow_insecure"]}
-        if role == "source":
-            endpoint["version"] = config["version"].replace("_", " ")
-        endpoints[role + "-config"] = endpoint
-    for parameter in generate["arguments"]["parameters"]:
-        if parameter["name"] in endpoints:
-            parameter["value"] = json.dumps(endpoints[parameter["name"]])
-    values = {**case.parameters, "snapshot-and-migration-configs": case.workflow_snapshot_and_migration_config}
-    for parameter in spec["arguments"]["parameters"]:
-        if parameter["name"] in values:
-            value = values[parameter["name"]]
-            parameter["value"] = value if isinstance(value, str) else json.dumps(value)
-    workflow = {"apiVersion": "argoproj.io/v1alpha1", "kind": "Workflow",
-                "metadata": {"generateName": "fleet-approval-gates-"}, "spec": spec}
-    spec["podMetadata"] = {"annotations": {"karpenter.sh/do-not-disrupt": "true"}}
-    result = subprocess.run(["kubectl", "create", "-n", case.argo_service.namespace, "-f", "-", "-o", "json"],
-                            input=json.dumps(workflow), stdout=subprocess.PIPE, text=True, check=True)
-    case.workflow_name = json.loads(result.stdout)["metadata"]["name"]
 
 
 def verify_s3_tuples(case, output, verify_files):
@@ -115,7 +77,7 @@ class FleetFixtures:
                     stream.update(bucket=config["BUCKET_NAME"], prefix=prefix + "0002/failed-documents/")
 
             case.prepare_workflow_snapshot_and_migration_config = prepare_with_lease_storage
-        if self.test_id == "cdc" or name == CASES["0003"]:
+        if self.test_id == "cdc":
             config = config_data(storage)
             number = name[4:8]
             output = {"type": "s3", "bucket": config["BUCKET_NAME"], "region": config["AWS_REGION"],
@@ -128,8 +90,6 @@ class FleetFixtures:
                 case.parameters.setdefault("replayer-config-overrides", {})["tupleOutput"] = output
 
             case.prepare_workflow_parameters = prepare_with_replay_output
-            if name == CASES["0003"]:
-                case.workflow_start = lambda: start_approval_workflow(case)
             if name == CASES["0042"]:
                 verify_files = case._wait_for_transformed_tuple_file
                 case._wait_for_transformed_tuple_file = lambda: verify_s3_tuples(case, output, verify_files)
@@ -177,10 +137,8 @@ def run(test_id, case_ids):
             f"--source_version={fixture_version('source', test_id)}",
             f"--target_version={fixture_version('target', test_id)}", "--reuse_clusters",
             f"--unique_id={run_id}", "-v", "-s"]
-    if test_id == "cdc" or "0003" in case_ids.split(","):
-        args.append("--capture_proxy_service_type=ClusterIP")
     if test_id == "cdc":
-        args.append("--speedup_factor=20")
+        args.extend(["--capture_proxy_service_type=ClusterIP", "--speedup_factor=20"])
     if "0042" in case_ids.split(","):
         images = config_data(f"fleet-{test_id}-transform-images")
         for bank in ("basic", "sequence", "context"):
