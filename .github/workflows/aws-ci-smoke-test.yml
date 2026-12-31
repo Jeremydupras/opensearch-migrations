@@ -20,7 +20,6 @@ jobs:
     if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     permissions:
       contents: read
-      pull-requests: read
     uses: ./.github/workflows/aws-ci-authorize.yml
 
   request-lease:
@@ -57,7 +56,7 @@ jobs:
 
   runtime:
     if: inputs.pilot == 'create-vpc-execute' || inputs.pilot == 'create-vpc-console'
-    needs: [authorize, request-lease, create-vpc]
+    needs: [request-lease, create-vpc]
     permissions:
       actions: read
       contents: read
@@ -65,7 +64,6 @@ jobs:
     uses: ./.github/workflows/aws-ci-runtime.yml
     with:
       lease: ${{ needs.request-lease.outputs.lease }}
-      test_sha: ${{ needs.authorize.outputs.test_sha }}
       check_deployment: true
       console: ${{ inputs.pilot == 'create-vpc-console' }}
 
@@ -80,16 +78,17 @@ jobs:
       - name: Wait for the runtime job to finish its pre-release ECR check
         env:
           GH_TOKEN: ${{ github.token }}
-          MARKER: runtime-ready-${{ github.run_attempt }}-${{ fromJSON(needs.request-lease.outputs.lease).lease_id }}
         run: |
           set -euo pipefail
           run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           while (( SECONDS < 480 )); do
-            count=$(gh api "$run/artifacts?name=$MARKER" --jq '[.artifacts[] | select(.expired == false)] | length')
-            if [[ "$count" == 1 ]]; then exit 0; fi
-            status=$(gh api "$run/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-              --jq '.jobs[] | select(.name == "session-cutoff / check-runtime") | .status')
-            if [[ "$status" == completed ]]; then break; fi
+            state=$(gh api "$run/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "session-cutoff / check-runtime") |
+                ([.steps[]? | select(.name == "Verify the runtime role and pull the pilot image") | .conclusion] | first) // .status')
+            case "$state" in
+              success) exit 0 ;;
+              failure|cancelled|skipped|completed) break ;;
+            esac
             sleep 10
           done
           echo "::error::Runtime did not signal a successful pre-release ECR check"

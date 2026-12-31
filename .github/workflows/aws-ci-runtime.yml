@@ -14,9 +14,6 @@ on:
         description: Include Jenkins single-document backfill (0001)
         type: boolean
         default: false
-      test_sha:
-        description: Test commit selected by the authorization job
-        type: string
       console:
         description: Run the Jenkins Create-VPC console milestone
         type: boolean
@@ -37,7 +34,7 @@ jobs:
     if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (inputs.test_id == 'cdc-0040' && 100) || (inputs.backfill && 55) || 20 }}
+    timeout-minutes: ${{ (inputs.test_id == 'cdc-0040' && 110) || (inputs.backfill && 65) || 30 }}
     permissions:
       actions: read
       contents: read
@@ -53,6 +50,7 @@ jobs:
             /.github/actions/fleet-lease-credentials/
             /.github/scripts/fleet-storage/
             /.github/scripts/fleet-console/
+            /.github/scripts/fleet-backfill/
       - name: Obtain credentials for this lease
         id: session
         uses: ./.github/actions/fleet-lease-credentials
@@ -87,8 +85,6 @@ jobs:
           docker pull --quiet "$image" >/dev/null
           digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
           echo "Verified leased runtime role and pulled aws-otel-collector:v0.49.0 at ${digest##*@}."
-          # get-login-password called ECR GetAuthorizationToken with this session.
-          touch "$RUNNER_TEMP/runtime-ready"
       - name: Check the leased Create-VPC stack and EKS cluster
         if: inputs.check_deployment && !inputs.console
         shell: bash
@@ -114,18 +110,9 @@ jobs:
               .cluster | .arn == $arn and .status == "ACTIVE" and
               .tags["aws:cloudformation:stack-name"] == $stack' >/dev/null
           echo "Runtime confirmed stack $stack and active cluster $cluster."
-      - name: Check out the authorized test revision
-        if: inputs.console && inputs.check_deployment
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.test_sha }}
-          path: test-revision
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /.github/scripts/fleet-console/check.sh
-            /.github/scripts/fleet-backfill/
       - name: Run the selected test and report its exit status
+        id: test
+        timeout-minutes: ${{ (inputs.test_id == 'cdc-0040' && 100) || (inputs.backfill && 55) || 20 }}
         if: inputs.console && inputs.check_deployment
         env:
           AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
@@ -137,13 +124,8 @@ jobs:
           FLEET_LAYOUT: ${{ inputs.parallel_clusters && 'parallel' || 'single' }}
           FLEET_TEST_ID: ${{ inputs.test_id }}
           BACKFILL: ${{ inputs.backfill }}
-          TEST_SHA: ${{ inputs.test_sha }}
         run: |
           set -euo pipefail
-          if [[ ! "$TEST_SHA" =~ ^[a-f0-9]{40}$ || "$(git -C test-revision rev-parse HEAD)" != "$TEST_SHA" ]]; then
-            echo "::error::Runtime checkout does not match the authorized test commit"
-            exit 1
-          fi
           export KUBECONFIG="$RUNNER_TEMP/console-kubeconfig"
           stack=$(bash .github/scripts/fleet-console/resource-name.sh stack)
           if status=$(aws cloudformation describe-stacks --stack-name "$stack" --query 'Stacks[0].StackStatus' --output text); then
@@ -159,19 +141,29 @@ jobs:
             export FLEET_S3_BUCKET FLEET_S3_URI
             echo "Test $FLEET_TEST_ID uses $FLEET_S3_URI."
             echo "Running $FLEET_TEST_ID against its prepared source and target."
-            bash test-revision/.github/scripts/fleet-backfill/check.sh
+            bash .github/scripts/fleet-backfill/check.sh
           else
             echo "Running console --version in ma/migration-console-0."
-            bash test-revision/.github/scripts/fleet-console/check.sh
+            bash .github/scripts/fleet-console/check.sh
           fi
-      - name: Signal that the original session is ready for release
-        if: ${{ !inputs.check_deployment }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - name: Refresh runtime credentials to read the failed test's logs
+        if: failure() && steps.test.outcome == 'failure'
+        id: diagnostics
+        uses: ./.github/actions/fleet-lease-credentials
         with:
-          name: runtime-ready-${{ github.run_attempt }}-${{ fromJSON(inputs.lease).lease_id }}
-          path: ${{ runner.temp }}/runtime-ready
-          if-no-files-found: error
-          retention-days: 1
+          lease: ${{ inputs.lease }}
+          api-url: ${{ vars.FLEET_LEASE_API_URL }}
+      - name: Dump test pod logs after runtime failure
+        if: failure() && steps.test.outcome == 'failure' && steps.diagnostics.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.diagnostics.outputs.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.diagnostics.outputs.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ steps.diagnostics.outputs.AWS_SESSION_TOKEN }}
+          AWS_REGION: us-east-1
+          KUBECONFIG: ${{ runner.temp }}/console-kubeconfig
+        run: bash .github/scripts/fleet-console/dump-pod-logs.sh
       - name: Wait for the release job in this run attempt
         if: ${{ !inputs.check_deployment }}
         env:

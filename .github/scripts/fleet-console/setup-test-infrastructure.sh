@@ -10,11 +10,10 @@ caller=$(aws sts get-caller-identity --query Arn --output text)
 scripts=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-export KUBECONFIG="$tmp/kubeconfig" DOCKER_CONFIG="$tmp/docker"
+export KUBECONFIG="${KUBECONFIG:-$tmp/kubeconfig}" DOCKER_CONFIG="$tmp/docker"
 stage=${LEASE_ID#L}
 cluster=$(bash "$scripts/resource-name.sh" cluster)
 
-url=https://github.com/opensearch-project/opensearch-migrations/releases/download/3.4.2
 installer=$(bash "$scripts/connect-lease-cluster.sh" setup)
 
 [[ "$CACHE_REGISTRY" =~ ^[0-9]{12}\.dkr\.ecr\.us-east-1\.amazonaws\.com$ ]] || { echo "::error::Unexpected ECR cache registry"; exit 1; }
@@ -60,43 +59,22 @@ kubectl get "$policy" -o json |
 kubectl create rolebinding fleet-console-version -n ma --role=fleet-console-version --user="$runtime_user" \
   --dry-run=client -o yaml | kubectl apply -f -
 
-# Hand the installation test the chart and values it will use on the prepared cluster.
-install_files="$RUNNER_TEMP/ma-install"
-mkdir "$install_files"
-chart="$tmp/migration-assistant-3.4.2.tgz"
-curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 \
-  "$url/migration-assistant-3.4.2.tgz" --output "$chart"
-echo "c3143555bd050a1ff30b9846f0a9de045d66c196a827cae682644ec56723cced  $chart" | sha256sum -c -
-tar -xzf "$chart" -C "$tmp"
-chart_dir="$tmp/migration-assistant"
-# In 3.4.2 the collector emits QUALIFIER as bare YAML. Preserve all 16 lease digits as a Kubernetes string.
-collector="$chart_dir/templates/resources/otel/simpleCollectorAsIndependentDaemonset.yaml"
-sed 's/value: {{ [.]Values[.]stageName }}/value: {{ .Values.stageName | quote }}/' "$collector" > "$tmp/collector.yaml"
-mv "$tmp/collector.yaml" "$collector"
-
-helm package "$chart_dir" --destination "$install_files"
-# The fleet owns the metrics destination. Each app metric carries the lease's stage as its qualifier.
 metrics=false
 if [[ "$BACKFILL" == true || "$CDC" == true ]]; then
   metrics=true
   stage="${stage}-$FLEET_TEST_ID"
-  sed '/^      awsemf\/[^:]*:$/a\
-        log_group_name: /ci-fleet/migration-metrics\
-        log_stream_name: workloads
-' "$chart_dir/valuesEks.yaml" > "$install_files/valuesEks.yaml"
-else
-  cp "$chart_dir/valuesEks.yaml" "$install_files/valuesEks.yaml"
 fi
-jq -n --arg stage "$stage" --arg region "$AWS_REGION" --arg account "$ACCOUNT_ID" --arg cluster "$cluster" \
+deployment_values=$(jq -cn --arg stage "$stage" --arg region "$AWS_REGION" --arg account "$ACCOUNT_ID" --arg cluster "$cluster" \
   --argjson metrics "$metrics" \
   --arg repository "$repo" --arg tag "3.4.2@$digest" '
   {repository: $repository, tag: $tag} as $image |
   {stageName: $stage, metrics: {cloudWatch: {enabled: $metrics}}, aws: {region: $region, account: $account, eksClusterName: $cluster},
-   images: {migrationConsole: $image, installer: $image}}' > "$install_files/deployment-values.json"
+   images: {migrationConsole: $image, installer: $image}}')
 
 # The next runner requests a fresh session for this lease.
 {
   echo "cluster=$cluster"
   echo "installer=$installer"
+  echo "deployment_values=$deployment_values"
 } >> "$GITHUB_OUTPUT"
 echo "Test infrastructure is ready. The user installation can begin."

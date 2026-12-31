@@ -43,7 +43,9 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [pods]
-    resourceNames: [migration-console-0]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/log]
     verbs: [get]
   - apiGroups: [""]
     resources: [pods/exec]

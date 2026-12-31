@@ -1,24 +1,15 @@
 name: AWS fleet integration tests
 
 on:
-  pull_request_target:
-    branches: [gha-CIfleet]
-    types: [labeled, closed]
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
   authorize:
-    if: >-
-      github.repository == 'Jeremydupras/opensearch-migrations' &&
-      github.ref == 'refs/heads/gha-CIfleet' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.action == 'labeled' && github.event.label.name == 'run-eks-tests') ||
-       (github.event.action == 'closed' && github.event.pull_request.merged == true))
+    if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     permissions:
       contents: read
-      pull-requests: read
     uses: ./.github/workflows/aws-ci-authorize.yml
 
   request-lease:
@@ -31,7 +22,7 @@ jobs:
 
   eks-tests:
     name: ${{ matrix.name }}
-    needs: [authorize, request-lease]
+    needs: request-lease
     strategy:
       fail-fast: false
       matrix:
@@ -47,7 +38,6 @@ jobs:
     with:
       test_id: ${{ matrix.test_id }}
       lease: ${{ needs.request-lease.outputs.lease }}
-      test_sha: ${{ needs.authorize.outputs.test_sha }}
 
   cleanup:
     name: Verify lease cleanup
