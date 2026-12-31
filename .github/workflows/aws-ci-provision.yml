@@ -25,7 +25,7 @@ on:
         description: Tagged OpenSearch target image for the search fixtures
         type: string
       case_ids:
-        description: Comma-separated Jenkins migration cases to run sequentially on this cluster
+        description: Comma-separated migration case IDs to run sequentially on this cluster
         type: string
         default: ''
       console:
@@ -68,9 +68,11 @@ jobs:
             /.github/actions/fleet-lease-credentials/
             /.github/scripts/fleet-console/
             /.github/scripts/fleet-backfill/
-            /.github/scripts/fleet-tests/run-jenkins-migration-test.py
+            /.github/scripts/fleet-tests/
             /.github/scripts/fleet-storage/
             /deployment/k8s/charts/aggregates/testClusters/
+            /deployment/k8s/Dockerfile.transforms
+            /migrationConsole/lib/integ_test/integ_test/transform_assets/mountable/
       - name: Validate the selected search cluster images
         if: inputs.search_fixtures || inputs.source_image != '' || inputs.target_image != ''
         env:

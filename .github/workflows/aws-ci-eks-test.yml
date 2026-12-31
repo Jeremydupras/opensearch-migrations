@@ -7,7 +7,7 @@ on:
         type: string
         required: true
       case_ids:
-        description: Comma-separated Jenkins migration cases to run sequentially on this cluster
+        description: Comma-separated migration case IDs to run sequentially on this cluster
         type: string
         default: ''
       lease_storage:

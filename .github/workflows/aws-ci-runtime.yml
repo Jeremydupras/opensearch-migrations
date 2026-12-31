@@ -11,7 +11,7 @@ on:
         type: string
         default: create-vpc
       case_ids:
-        description: Comma-separated Jenkins migration cases to run sequentially on this cluster
+        description: Comma-separated migration case IDs to run sequentially on this cluster
         type: string
         default: ''
       console:
@@ -34,7 +34,7 @@ jobs:
     if: github.repository == 'Jeremydupras/opensearch-migrations' && github.ref == 'refs/heads/gha-CIfleet'
     environment: migrations-ci-pool-1
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (inputs.test_id == 'cdc' && 110) || (inputs.case_ids != '' && 130) || 30 }}
+    timeout-minutes: ${{ (inputs.case_ids != '' && 190) || 30 }}
     permissions:
       actions: read
       contents: read
@@ -112,7 +112,7 @@ jobs:
           echo "Runtime confirmed stack $stack and active cluster $cluster."
       - name: Run the suite and report case results
         id: test
-        timeout-minutes: ${{ (inputs.test_id == 'cdc' && 100) || (inputs.case_ids != '' && 120) || 20 }}
+        timeout-minutes: ${{ (inputs.case_ids != '' && 180) || 20 }}
         if: inputs.console && inputs.check_deployment
         env:
           AWS_ACCESS_KEY_ID: ${{ steps.session.outputs.AWS_ACCESS_KEY_ID }}
